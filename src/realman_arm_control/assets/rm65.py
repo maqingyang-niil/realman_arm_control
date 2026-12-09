@@ -57,6 +57,5 @@ RM65_CFG=ArticulationCfg(
             damping=8.0,
         ),
     },
-    
-    
+    soft_joint_pos_limit_factor=0.95,
 )
