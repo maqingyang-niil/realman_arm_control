@@ -20,6 +20,5 @@ wandb/
 # Duplicate RM65 outputs created by repeated conversions
 src/realman_arm_control/assets/data/robots/rm65_bi/usd/rm_65_[0-9]*/
 
-.vscode/settings.json
-.vscode/launch.json
+.vscode/
 pyrightconfig.json
