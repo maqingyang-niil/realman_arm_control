@@ -12,6 +12,14 @@ outputs/
 videos/
 wandb/
 
+# Isaac Lab asset-converter metadata (machine-local and reproducible)
+**/assets/data/**/usd/.asset_hash
+**/assets/data/**/usd/config.yaml
+**/assets/data/**/usd/.asset-transformer-*/
+
+# Duplicate RM65 outputs created by repeated conversions
+src/realman_arm_control/assets/data/robots/rm65_bi/usd/rm_65_[0-9]*/
+
 .vscode/settings.json
 .vscode/launch.json
 pyrightconfig.json
