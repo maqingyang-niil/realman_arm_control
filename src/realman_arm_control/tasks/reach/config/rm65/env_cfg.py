@@ -17,7 +17,8 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 from isaaclab_newton.physics import FeatherstoneSolverCfg, NewtonCfg
-
+from isaaclab.utils.noise import UniformNoiseCfg as Unoise
+from isaaclab.managers import CurriculumTermCfg as CurrTerm
 from realman_arm_control.assets import RM65_CFG
 
 END_EFFECTOR_BODY_NAME = "Link6"
@@ -86,13 +87,22 @@ class ObservationsCfg:
 
     @configclass
     class PolicyCfg(ObsGroup):
+        '''
+        joint_pos
+        joint_vel
+        ee_pose
+        target_pose
+        last_action
+        '''
         joint_pos = ObsTerm(
             func=isaac_mdp.joint_pos_rel,
             params={"asset_cfg": SceneEntityCfg("robot", joint_names=["joint[1-6]"])},
+            noise=Unoise(n_min=-0.01,n_max=0.01),
         )
         joint_vel = ObsTerm(
             func=isaac_mdp.joint_vel_rel,
             params={"asset_cfg": SceneEntityCfg("robot", joint_names=["joint[1-6]"])},
+            noise=Unoise(n_min=-0.01,n_max=0.01),
         )
         ee_pose = ObsTerm(
             func=isaac_mdp.body_pose_w,
@@ -105,8 +115,8 @@ class ObservationsCfg:
         last_action = ObsTerm(func=isaac_mdp.last_action)
 
         def __post_init__(self) -> None:
-            self.enable_corruption = False
-            self.concatenate_terms = True
+            self.enable_corruption=True
+            self.concatenate_terms=True
 
     policy: PolicyCfg = PolicyCfg()
 
@@ -130,17 +140,26 @@ class EventCfg:
 class RewardsCfg:
     """Position-reaching rewards."""
 
-    position_error = RewTerm(
+    '''
+    end_effector_position_error         :
+    end_effector_position_tracking
+    success
+    action_rate
+    action_magnitude
+    joint_velocity
+    '''
+
+    end_effector_position_error = RewTerm(
         func=isaac_mdp.position_command_error,
-        weight=-1.0,
+        weight=-0.2,
         params={
             "asset_cfg": SceneEntityCfg("robot", body_names=[END_EFFECTOR_BODY_NAME]),
             "command_name": "ee_pose",
         },
     )
-    position_tracking = RewTerm(
+    end_effector_position_tracking = RewTerm(
         func=isaac_mdp.position_command_error_tanh,
-        weight=1.0,
+        weight=0.2,
         params={
             "std": 0.1,
             "asset_cfg": SceneEntityCfg("robot", body_names=[END_EFFECTOR_BODY_NAME]),
@@ -149,12 +168,16 @@ class RewardsCfg:
     )
     success = RewTerm(
         func=isaac_mdp.is_terminated_term,  # pyright: ignore[reportArgumentType]
-        weight=5.0,
+        weight=10.0,
         params={"term_keys": ["success"]},
     )
     action_rate = RewTerm(
         func=isaac_mdp.action_rate_l2,
-        weight=-0.005,
+        weight=-0.0001,
+    )
+    action_magnitude=RewTerm(
+        func=isaac_mdp.action_l2,
+        weight=-0.005
     )
     joint_velocity = RewTerm(
         func=isaac_mdp.joint_vel_l2,
@@ -176,6 +199,26 @@ class TerminationsCfg:
         time_out=True,
     )
 
+@configclass
+class CurriculumsCfg:
+    # 动作变化率
+    action_rate=CurrTerm(
+        func=isaac_mdp.modify_reward_weight,# pyright: ignore[reportArgumentType]
+        params={
+            "term_name":"action_rate",
+            "weight":-0.005,
+            "num_steps":4500
+        }
+    )
+    # 关节速度
+    joint_vel=CurrTerm(
+        func=isaac_mdp.modify_reward_weight,# pyright: ignore[reportArgumentType]
+        params={
+            "term_name":"joint_velocity",
+            "weight":-0.001,
+            "num_steps":4500,
+        }
+    )
 
 @configclass
 class ReachEnvCfg(ManagerBasedRLEnvCfg):
@@ -183,20 +226,21 @@ class ReachEnvCfg(ManagerBasedRLEnvCfg):
 
     sim: SimulationCfg = SimulationCfg(
         device="cpu",
-        dt=1.0 / 240.0,
+        dt=1.0 / 120.0,
         gravity=(0.0, 0.0, -9.81),
         physics=NewtonCfg(
             solver_cfg=FeatherstoneSolverCfg(),
             use_cuda_graph=False,
         ),
     )
-    scene: ReachSceneCfg = ReachSceneCfg(num_envs=16, env_spacing=4.0)
-    actions: ActionsCfg = ActionsCfg()
-    observations: ObservationsCfg = ObservationsCfg()
-    commands: CommandsCfg = CommandsCfg()
-    events: EventCfg = EventCfg()
-    rewards: RewardsCfg = RewardsCfg()
-    terminations: TerminationsCfg = TerminationsCfg()
+    scene: ReachSceneCfg=ReachSceneCfg(num_envs=16, env_spacing=4.0)
+    actions: ActionsCfg=ActionsCfg()
+    observations: ObservationsCfg=ObservationsCfg()
+    commands: CommandsCfg=CommandsCfg()
+    events: EventCfg=EventCfg()
+    rewards: RewardsCfg=RewardsCfg()
+    terminations: TerminationsCfg=TerminationsCfg()
+    curriculum: CurriculumsCfg=CurriculumsCfg()
 
     def __post_init__(self) -> None:
         """Set simulation timing and episode parameters."""
