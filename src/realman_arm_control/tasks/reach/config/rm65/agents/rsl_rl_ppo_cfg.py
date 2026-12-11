@@ -12,8 +12,8 @@ from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPp
 class PPORunnerCfg(RslRlOnPolicyRunnerCfg):
     device = "cpu"
     num_steps_per_env = 24
-    max_iterations = 1000
-    save_interval = 50
+    max_iterations = 500_000
+    save_interval = 1000
     experiment_name = "rm65_reach"
     obs_groups = {"actor": ["policy"], "critic": ["policy"]}
     actor = RslRlMLPModelCfg(

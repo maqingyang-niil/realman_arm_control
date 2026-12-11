@@ -32,13 +32,13 @@ class CommandsCfg:
         asset_name="robot",
         body_name=END_EFFECTOR_BODY_NAME,
         resampling_time_range=(12.0, 12.0),
-        debug_vis=False,
+        debug_vis=True,
         position_success_threshold=0.03,
         orientation_success_threshold=None,
         ranges=isaac_mdp.UniformPoseCommandCfg.Ranges(
-            pos_x=(0.25, 0.55),
-            pos_y=(-0.30, 0.30),
-            pos_z=(0.25, 0.70),
+            pos_x=(0.25, 0.45),
+            pos_y=(-0.20, 0.20),
+            pos_z=(0.27, 0.57),
             roll=(0.0, 0.0),
             pitch=(0.0, 0.0),
             yaw=(0.0, 0.0),
@@ -247,3 +247,8 @@ class ReachEnvCfg(ManagerBasedRLEnvCfg):
         self.decimation = 4
         self.episode_length_s = 12.0
         self.sim.render_interval = self.decimation
+
+    def play_mode(self) -> None:
+        """Display the target and current end-effector poses during playback."""
+        super().play_mode()
+        self.commands.ee_pose.debug_vis = True
