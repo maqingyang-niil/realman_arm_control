@@ -3,6 +3,7 @@
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
+from isaaclab.utils import replace
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
 from isaaclab_physx.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
@@ -61,4 +62,27 @@ RM65_CFG = ArticulationCfg(
         ),
     },
     soft_joint_pos_limit_factor=0.95,
+)
+
+
+RM65_PANDA_HAND_CFG = replace(
+    RM65_CFG,
+    spawn=replace(
+        RM65_CFG.spawn,
+        usd_path=str(REALMAN_ARM_CONTROL_ASSETS_DIR / "robots/rm65_bi/usd/rm_65/rm_65_with_panda_hand.usda"),
+    ),
+    init_state=replace(
+        RM65_CFG.init_state,
+        joint_pos={**RM65_CFG.init_state.joint_pos, "finger_joint1": 0.04, "finger_joint2": 0.04},
+    ),
+    actuators={
+        **RM65_CFG.actuators,
+        "gripper": ImplicitActuatorCfg(
+            joint_names_expr=["finger_joint[1-2]"],
+            joint_effort_limit=50.0,
+            joint_velocity_limit=0.2,
+            stiffness=1000.0,
+            damping=50.0,
+        ),
+    },
 )

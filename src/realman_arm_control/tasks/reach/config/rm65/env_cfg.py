@@ -7,6 +7,7 @@ import isaaclab.envs.mdp as isaac_mdp
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
+from isaaclab.managers import CurriculumTermCfg as CurrTerm
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
@@ -16,10 +17,10 @@ from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
-from isaaclab_newton.physics import FeatherstoneSolverCfg, NewtonCfg
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
-from isaaclab.managers import CurriculumTermCfg as CurrTerm
-from realman_arm_control.assets import RM65_CFG
+from isaaclab_newton.physics import FeatherstoneSolverCfg, NewtonCfg
+
+from realman_arm_control.assets import RM65_PANDA_HAND_CFG
 
 END_EFFECTOR_BODY_NAME = "Link6"
 
@@ -56,7 +57,7 @@ class ReachSceneCfg(InteractiveSceneCfg):
     )
 
     robot: ArticulationCfg = replace(
-        RM65_CFG,
+        RM65_PANDA_HAND_CFG,
         prim_path="{ENV_REGEX_NS}/Robot",
     )
     robot.init_state.joint_pos = {
@@ -71,13 +72,21 @@ class ReachSceneCfg(InteractiveSceneCfg):
 
 @configclass
 class ActionsCfg:
-    """RM65 joint-position actions."""
+    """RM65 arm position and Panda gripper open/close actions."""
 
     arm_action = isaac_mdp.JointPositionActionCfg(
         asset_name="robot",
         joint_names=["joint[1-6]"],
         scale=0.5,
         use_default_offset=True,
+    )
+
+    gripper_action = isaac_mdp.AbsBinaryJointPositionActionCfg(
+        asset_name="robot",
+        joint_names=["finger_joint[1-2]"],
+        open_command_expr={"finger_joint[1-2]": 0.04},
+        close_command_expr={"finger_joint[1-2]": 0.0},
+        threshold=0.0,
     )
 
 
@@ -132,6 +141,16 @@ class EventCfg:
             "position_range": (-0.1, 0.1),
             "velocity_range": (0.0, 0.0),
             "asset_cfg": SceneEntityCfg("robot", joint_names=["joint[1-6]"]),
+        },
+    )
+
+    reset_gripper_joints = EventTerm(
+        func=isaac_mdp.reset_joints_by_offset,
+        mode="reset",
+        params={
+            "position_range": (0.0, 0.0),
+            "velocity_range": (0.0, 0.0),
+            "asset_cfg": SceneEntityCfg("robot", joint_names=["finger_joint[1-2]"]),
         },
     )
 
@@ -226,7 +245,7 @@ class ReachEnvCfg(ManagerBasedRLEnvCfg):
 
     sim: SimulationCfg = SimulationCfg(
         device="cpu",
-        dt=1.0 / 120.0,
+        dt=1.0 / 480.0,
         gravity=(0.0, 0.0, -9.81),
         physics=NewtonCfg(
             solver_cfg=FeatherstoneSolverCfg(),
@@ -244,7 +263,7 @@ class ReachEnvCfg(ManagerBasedRLEnvCfg):
 
     def __post_init__(self) -> None:
         """Set simulation timing and episode parameters."""
-        self.decimation = 4
+        self.decimation = 16
         self.episode_length_s = 12.0
         self.sim.render_interval = self.decimation
 

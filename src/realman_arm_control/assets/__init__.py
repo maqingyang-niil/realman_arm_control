@@ -10,4 +10,4 @@ from pathlib import Path
 REALMAN_ARM_CONTROL_ASSETS_DIR = Path(__file__).resolve().parent / "data"
 """Path to project-owned asset data."""
 
-from .rm65 import RM65_CFG
+from .rm65 import RM65_CFG, RM65_PANDA_HAND_CFG  # noqa: E402
