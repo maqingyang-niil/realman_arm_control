@@ -18,7 +18,7 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
-from isaaclab_newton.physics import NewtonCfg,MJWarpSolverCfg
+from isaaclab_newton.physics import NewtonCfg, MJWarpSolverCfg
 from isaaclab.sensors import FrameTransformerCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
 from realman_arm_control.assets import RM65_PANDA_HAND_CFG
@@ -87,7 +87,7 @@ class ReachSceneCfg(InteractiveSceneCfg):
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.80, 0.0, 0.225)),
         spawn=sim_utils.CuboidCfg(
             size=(0.08, 0.04, 0.04),
-            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=False),
             collision_props=sim_utils.UsdPhysicsCollisionCfg(),
             mass_props=sim_utils.MassCfg(mass=0.1),
             visual_material=sim_utils.PreviewSurfaceCfg(
@@ -155,7 +155,10 @@ class ObservationsCfg:
     @configclass
     class PolicyCfg(ObsGroup):
         # 移动到的目标位置
-        target_object_pose_b=ObsTerm(func=isaac_mdp.generated_commands,noise=Unoise(n_min=-0.0,n_max=0.0))
+        target_object_pose_b=ObsTerm(
+            func=isaac_mdp.generated_commands,
+            params={"command_name":"object_pose"},
+            noise=Unoise(n_min=-0.0,n_max=0.0))
 
         # 上一步动作
         actions=ObsTerm(func=isaac_mdp.last_action)
@@ -216,40 +219,162 @@ class ObservationsCfg:
 @configclass
 class EventCfg:
     """Reset events."""
-
-    reset_robot_joints = EventTerm(
-        func=isaac_mdp.reset_joints_by_offset,
-        mode="reset",
+    # 机械臂物理材质随机化
+    robot_physics_material=EventTerm(
+        func=isaac_mdp.randomize_rigid_body_material, # pyright: ignore[reportArgumentType]
+        mode="startup",
         params={
-            "position_range": (-0.1, 0.1),
-            "velocity_range": (0.0, 0.0),
-            "asset_cfg": SceneEntityCfg("robot", joint_names=["joint[1-6]"]),
+            "asset_cfg":SceneEntityCfg(
+                "robot",
+                body_names=["left_finger","right_finger"],
+            ),
+            "static_friction_range":(0.7,1.0),
+            "dynamic_friction_range":(0.7,1.0),
+            "restitution_range":(0.0, 0.0),
+            "make_consistent":True,
+            "num_buckets":250,
+        }
+    )
+
+    # 物块物理材质随机化
+    object_physics_material = EventTerm(
+        func=isaac_mdp.randomize_rigid_body_material, # pyright: ignore[reportArgumentType]
+        mode="startup",
+        params={
+            "asset_cfg": SceneEntityCfg(
+                "object",
+                body_names=".*",
+            ),
+            "static_friction_range": (0.7, 1.0),
+            "dynamic_friction_range": (0.7, 1.0),
+            "restitution_range": (0.0, 0.0),
+            "num_buckets": 250,
+            "make_consistent": True,
         },
     )
 
-    reset_gripper_joints = EventTerm(
-        func=isaac_mdp.reset_joints_by_offset,
-        mode="reset",
+    # 惯量随机化
+    object_physics_inertia = EventTerm(
+        func=isaac_mdp.randomize_rigid_body_inertia, # pyright: ignore[reportArgumentType]
+        mode="startup",
         params={
-            "position_range": (0.0, 0.0),
-            "velocity_range": (0.0, 0.0),
-            "asset_cfg": SceneEntityCfg("robot", joint_names=["finger_joint[1-2]"]),
+            "asset_cfg": SceneEntityCfg("object"),
+            "inertia_distribution_params": (0.8, 1.2),
+            "operation": "scale",
+            "diagonal_only": True,
         },
     )
 
-    reset_object_position=EventTerm(
-        func=isaac_mdp.reset_root_state_uniform, # pyright: ignore[reportArgumentType]
-        mode="reset",
+    # 执行器刚度阻尼随机化
+    joint_stiffness_and_damping=EventTerm(
+        func=isaac_mdp.randomize_actuator_gains, # pyright: ignore
+        mode="startup",
         params={
-            "pose_range":{
-                "x":(-0.05,0.05),
-                "y":(-0.10,0.10),
-                "z":(0.0,0.0),
-            },
-            "velocity_range":{},
+            "asset_cfg":SceneEntityCfg("robot",joint_names=["joint[1-6]"]),
+            "stiffness_distribution_params":(0.8,1.2),
+            "damping_distribution_params":(0.8,1.2),
+            "operation":"scale",
+        },
+    )
+
+    # 关节摩擦随机化
+    joint_friction=EventTerm(
+        func=isaac_mdp.randomize_joint_parameters, # pyright: ignore
+        mode="startup",
+        params={
+            "asset_cfg":SceneEntityCfg("robot",joint_names=".*"),
+            "friction_distribution_params":(0.8,1.2),
+            "operation":"scale",
+        }
+    )
+
+    # 物体质量随机化
+    object_scale_mass=EventTerm(
+        func=isaac_mdp.randomize_rigid_body_mass,  #pyright: ignore
+        mode="startup",
+        params={
             "asset_cfg":SceneEntityCfg("object"),
-        },
+            "mass_distribution_params":(0.8,1.2),
+            "operation":"scale",
+        }
     )
+
+    # 可变重力
+    variable_gravity=EventTerm(
+        func=isaac_mdp.randomize_physics_scene_gravity, #pyright: ignore
+        mode="reset",
+        params={
+            "gravity_distribution_params":([0.0,0.0,0.0],[0.0,0.0,0.0]),
+            "operation":"abs"
+        }
+    )
+
+    conditional_reset=EventTerm(
+        func="isaaclab_tasks.core.lift.mdp.events:conditional_reset", #pyright: ignore
+        mode="reset",
+        params={
+            "terms":{
+                "reset_robot_joints":EventTerm(
+                    func=isaac_mdp.reset_joints_by_offset,
+                    mode="reset",
+                    params={
+                        "position_range":(-0.1,0.1),
+                        "velocity_range":(0.0,0.0),
+                        "asset_cfg":SceneEntityCfg(
+                            "robot",
+                            joint_names=["joint[1-6]"],
+                        ),
+                    },
+                ),
+                "reset_gripper_joints":EventTerm(
+                    func=isaac_mdp.reset_joints_by_offset,
+                    mode="reset",
+                    params={
+                        "position_range":(0.0,0.0),
+                        "velocity_range":(0.0,0.0),
+                        "asset_cfg":SceneEntityCfg(
+                            "robot",
+                            joint_names=["finger_joint[1-2]"],
+                        ),
+                    },
+                ),
+                "reset_object":EventTerm(
+                    func=isaac_mdp.reset_root_state_uniform, #pyright: ignore
+                    mode="reset",
+                    params={
+                        "pose_range":{
+                            "x":(-0.2,0.2),
+                            "y":(-0.2,0.2),
+                            "z":(0.0,0.2),
+                            "roll":(0.0,0.0),
+                            "pitch":(0.0,0.0),
+                            "yaw":(0.0,0.0)
+                        },
+                        "velocity_range":{
+                            "x":(0.0,0.0),
+                            "y":(0.0,0.0),
+                            "z":(0.0,0.0)
+                        },
+                        "asset_cfg":SceneEntityCfg("object"),
+                    },
+                ),
+            },
+            "valid_criteria":{
+                "object_robot_clearance":lift_mdp.MeshClearanceCfg(
+                    asset_name="robot",
+                    body_names=".*",
+                    object_name="object",
+                    num_object_points=64,
+                    min_clearance=0.0,
+                ),
+            },
+            "buffer_size_per_group":64,
+            "max_prefill_iters":2000,
+            "diversity_feature":None,
+            "success_monitor":None,
+        }
+    )
+
 
 @configclass
 class RewardsCfg:
@@ -325,7 +450,7 @@ class TerminationsCfg:
     )
 
 @configclass
-class CurriculumsCfg:
+class CurriculumCfg:
     # 动作变化率
     action_rate=CurrTerm(
         func=isaac_mdp.modify_reward_weight,# pyright: ignore[reportArgumentType]
@@ -361,11 +486,11 @@ class ReachEnvCfg(ManagerBasedRLEnvCfg):
     scene: ReachSceneCfg=ReachSceneCfg(num_envs=16, env_spacing=4.0)
     actions: ActionsCfg=ActionsCfg()
     observations: ObservationsCfg=ObservationsCfg()
-    commands=None
+    commands:CommandsCfg=CommandsCfg()
     events: EventCfg=EventCfg()
     rewards: RewardsCfg=RewardsCfg()
     terminations: TerminationsCfg=TerminationsCfg()
-    curriculum: CurriculumsCfg=CurriculumsCfg()
+    curriculum: CurriculumCfg=CurriculumCfg()
 
     def __post_init__(self) -> None:
         """Set simulation timing and episode parameters."""

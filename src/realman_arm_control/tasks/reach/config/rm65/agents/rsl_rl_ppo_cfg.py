@@ -15,7 +15,7 @@ class PPORunnerCfg(RslRlOnPolicyRunnerCfg):
     max_iterations = 500_000
     save_interval = 1000
     experiment_name = "rm65_reach"
-    obs_groups = {"actor": ["policy"], "critic": ["policy"]}
+    obs_groups = {"actor": ["policy","proprio","perception"], "critic": ["policy","proprio","perception"]}
     actor = RslRlMLPModelCfg(
         hidden_dims=[128, 128],
         activation="elu",
