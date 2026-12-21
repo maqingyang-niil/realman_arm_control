@@ -5,7 +5,7 @@
 
 import isaaclab.envs.mdp as isaac_mdp
 import isaaclab.sim as sim_utils
-from isaaclab.assets import ArticulationCfg, AssetBaseCfg
+from isaaclab.assets import ArticulationCfg,AssetBaseCfg,RigidObjectCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.managers import CurriculumTermCfg as CurrTerm
 from isaaclab.managers import EventTermCfg as EventTerm
@@ -18,32 +18,41 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
-from isaaclab_newton.physics import FeatherstoneSolverCfg, NewtonCfg
-
+from isaaclab_newton.physics import NewtonCfg,MJWarpSolverCfg
+from isaaclab.sensors import FrameTransformerCfg
+from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
 from realman_arm_control.assets import RM65_PANDA_HAND_CFG
+from isaaclab_tasks.core.lift import mdp as lift_mdp
+from realman_arm_control.tasks.reach.mdp.observations import (
+    object_position_in_robot_root_frame,
+    grasp_pose_b,
+    object_quat_b,
 
-END_EFFECTOR_BODY_NAME = "Link6"
-
+)
+from realman_arm_control.tasks.reach.mdp.rewards import (
+    object_grasp_distance,
+    object_grasp_distance_tanh,
+    grasp_orientation_error,
+    grasp_orientation_error_tanh,
+    grasp_below_object_penalty
+)
 
 @configclass
 class CommandsCfg:
-    """机械臂末端位姿生成器，使用均匀位姿采样。"""
-
-    ee_pose = isaac_mdp.UniformPoseCommandCfg(
+    """command terms for the MDP"""
+    object_pose=lift_mdp.ObjectUniformPoseCommandCfg(
         asset_name="robot",
-        body_name=END_EFFECTOR_BODY_NAME,
-        resampling_time_range=(12.0, 12.0),
-        debug_vis=True,
-        position_success_threshold=0.03,
-        orientation_success_threshold=None,
-        ranges=isaac_mdp.UniformPoseCommandCfg.Ranges(
-            pos_x=(0.25, 0.45),
-            pos_y=(-0.20, 0.20),
-            pos_z=(0.27, 0.57),
-            roll=(0.0, 0.0),
-            pitch=(0.0, 0.0),
-            yaw=(0.0, 0.0),
-        ),
+        object_name="object",
+        resampling_time_range=(12.0,12.0),
+        debug_vis=False,
+        ranges=lift_mdp.ObjectUniformPoseCommandCfg.Ranges(
+            pos_x=(0.25,0.45),
+            pos_y=(-0.15,0.15),
+            pos_z=(0.12,0.15),
+            roll=(-3.14,3.14),
+            pitch=(-3.14,3.14),
+            yaw=(0.0,0.0),
+        )
     )
 
 
@@ -51,24 +60,74 @@ class CommandsCfg:
 class ReachSceneCfg(InteractiveSceneCfg):
     """RM65 reach-task scene."""
 
+    # 灯光
     light = AssetBaseCfg(
         prim_path="/World/Light",
-        spawn=sim_utils.DomeLightCfg(intensity=3000.0, color=(0.75, 0.75, 0.75)),
+        spawn=sim_utils.DomeLightCfg(intensity=2000.0, color=(1.0,1.0,1.0)),
     )
 
+    # 地面
+    #ground=AssetBaseCfg(prim_path="/World/Ground",spawn=sim_utils.GroundPlaneCfg(size=(20.0,20.0),color=(0.30, 0.33, 0.36)),collision_group=-1,)
+
+    # 桌子
+    table=AssetBaseCfg(
+        prim_path="{ENV_REGEX_NS}/Table",
+        init_state=AssetBaseCfg.InitialStateCfg(pos=(0.55,0.0,0.18)),
+        spawn=sim_utils.CuboidCfg(
+            size=(1.2,1.2,0.04),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.45, 0.22, 0.13)),
+        ),
+    )
+
+    # 物块
+    object:RigidObjectCfg=RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Object",
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.80, 0.0, 0.225)),
+        spawn=sim_utils.CuboidCfg(
+            size=(0.08, 0.04, 0.04),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+            mass_props=sim_utils.MassCfg(mass=0.1),
+            visual_material=sim_utils.PreviewSurfaceCfg(
+                diffuse_color=(0.95, 0.15, 0.10)
+            ),
+        ),
+    )
+
+    # 机械臂
     robot: ArticulationCfg = replace(
         RM65_PANDA_HAND_CFG,
         prim_path="{ENV_REGEX_NS}/Robot",
+        init_state=replace(
+            RM65_PANDA_HAND_CFG.init_state,
+            pos=(0.32, 0.0, 0.20),
+            joint_pos={
+                "joint1": 0.0,
+                "joint2": -0.5,
+                "joint3": 0.8,
+                "joint4": 0.0,
+                "joint5": 0.4,
+                "joint6": 0.0,
+                "finger_joint1": 0.04,
+                "finger_joint2": 0.04,
+            },
+        ),
     )
-    robot.init_state.joint_pos = {
-        "joint1": 0.0,
-        "joint2": -0.5,
-        "joint3": 0.8,
-        "joint4": 0.0,
-        "joint5": 0.4,
-        "joint6": 0.0,
-    }
 
+
+    grasp_frame=FrameTransformerCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/Geometry/base_link/Link1/Link2/Link3/Link4/Link5/Link6",# 指定源坐标系
+        target_frames=[
+            FrameTransformerCfg.FrameCfg(
+                prim_path="{ENV_REGEX_NS}/Robot/Geometry/base_link/Link1/Link2/Link3/Link4/Link5/Link6/PandaHand/Geometry/hand",
+                name="grasp_center",
+                offset=OffsetCfg(pos=(0.0,0.0,0.1034))
+            ),
+        ],
+        debug_vis=True,
+    )
 
 @configclass
 class ActionsCfg:
@@ -81,6 +140,7 @@ class ActionsCfg:
         use_default_offset=True,
     )
 
+    '''
     gripper_action = isaac_mdp.AbsBinaryJointPositionActionCfg(
         asset_name="robot",
         joint_names=["finger_joint[1-2]"],
@@ -88,7 +148,7 @@ class ActionsCfg:
         close_command_expr={"finger_joint[1-2]": 0.0},
         threshold=0.0,
     )
-
+    '''
 
 @configclass
 class ObservationsCfg:
@@ -96,39 +156,64 @@ class ObservationsCfg:
 
     @configclass
     class PolicyCfg(ObsGroup):
-        '''
-        joint_pos
-        joint_vel
-        ee_pose
-        target_pose
-        last_action
-        '''
-        joint_pos = ObsTerm(
-            func=isaac_mdp.joint_pos_rel,
-            params={"asset_cfg": SceneEntityCfg("robot", joint_names=["joint[1-6]"])},
-            noise=Unoise(n_min=-0.01,n_max=0.01),
+        # 移动到的目标位置
+        target_object_pose_b=ObsTerm(func=isaac_mdp.generated_commands,noise=Unoise(n_min=-0.0,n_max=0.0))
+
+        # 上一步动作
+        actions=ObsTerm(func=isaac_mdp.last_action)
+
+        def __post_init__(self):
+            self.enable_corruption=True
+            self.concatenate_terms=True
+            self.history_length=3
+
+    @configclass
+    class ProprioObsCfg(ObsGroup):
+        # 关节位姿
+        joint_pos=ObsTerm(func=isaac_mdp.joint_pos,noise=Unoise(n_min=-0.0,n_max=0.0))
+
+        # 关节速度
+        joint_vel = ObsTerm(func=isaac_mdp.joint_vel,noise=Unoise(n_min=-0.0,n_max=0.0))
+
+        # 指尖
+        hand_tips_state_b = ObsTerm(
+            func=lift_mdp.body_state_b,          # pyright: ignore[reportArgumentType]
+            noise=Unoise(n_min=0.0, n_max=0.0),
+            clip=(-2.0, 2.0),
+            params={
+                "include_vel": False,
+                "body_asset_cfg": SceneEntityCfg(
+                    "robot",
+                    body_names=["left_finger", "right_finger"],
+                ),
+                "base_asset_cfg": SceneEntityCfg("robot"),
+            },
         )
-        joint_vel = ObsTerm(
-            func=isaac_mdp.joint_vel_rel,
-            params={"asset_cfg": SceneEntityCfg("robot", joint_names=["joint[1-6]"])},
-            noise=Unoise(n_min=-0.01,n_max=0.01),
-        )
-        ee_pose = ObsTerm(
-            func=isaac_mdp.body_pose_w,
-            params={"asset_cfg": SceneEntityCfg("robot", body_names=[END_EFFECTOR_BODY_NAME])},
-        )
-        target_pose = ObsTerm(
-            func=isaac_mdp.generated_commands,
-            params={"command_name": "ee_pose"},
-        )
-        last_action = ObsTerm(func=isaac_mdp.last_action)
+
+        # 夹爪位姿
+        grasp_pose=ObsTerm(func=grasp_pose_b)
+
+        def __post_init__(self):
+            self.enable_corruption=True
+            self.concatenate_terms=True
+            self.history_length=3
+
+    @configclass
+    class PerceptionObsCfg(ObsGroup):
+
+        # 物块位置
+        object_pos_b=ObsTerm(func=object_position_in_robot_root_frame,noise=Unoise(n_min=-0.0,n_max=0.0))
+        # 物体相对于机械臂root的方向
+        object_quat_b=ObsTerm(func=object_quat_b,noise=Unoise(n_min=-0.0,n_max=0.0))
 
         def __post_init__(self) -> None:
             self.enable_corruption=True
             self.concatenate_terms=True
+            self.history_length=3
 
     policy: PolicyCfg = PolicyCfg()
-
+    proprio: ProprioObsCfg=ProprioObsCfg()
+    perception: PerceptionObsCfg=PerceptionObsCfg()
 
 @configclass
 class EventCfg:
@@ -154,65 +239,88 @@ class EventCfg:
         },
     )
 
+    reset_object_position=EventTerm(
+        func=isaac_mdp.reset_root_state_uniform, # pyright: ignore[reportArgumentType]
+        mode="reset",
+        params={
+            "pose_range":{
+                "x":(-0.05,0.05),
+                "y":(-0.10,0.10),
+                "z":(0.0,0.0),
+            },
+            "velocity_range":{},
+            "asset_cfg":SceneEntityCfg("object"),
+        },
+    )
 
 @configclass
 class RewardsCfg:
     """Position-reaching rewards."""
 
     '''
-    end_effector_position_error         :
-    end_effector_position_tracking
-    success
+    object_position_error
+    object_position_tracking
     action_rate
     action_magnitude
     joint_velocity
     '''
-
-    end_effector_position_error = RewTerm(
-        func=isaac_mdp.position_command_error,
+    object_position_error=RewTerm(
+        func=object_grasp_distance,
         weight=-0.2,
-        params={
-            "asset_cfg": SceneEntityCfg("robot", body_names=[END_EFFECTOR_BODY_NAME]),
-            "command_name": "ee_pose",
-        },
+        params={"height":0.1}
     )
-    end_effector_position_tracking = RewTerm(
-        func=isaac_mdp.position_command_error_tanh,
+
+    object_position_tracking=RewTerm(
+        func=object_grasp_distance_tanh,
         weight=0.2,
         params={
-            "std": 0.1,
-            "asset_cfg": SceneEntityCfg("robot", body_names=[END_EFFECTOR_BODY_NAME]),
-            "command_name": "ee_pose",
+            "std":0.1,
+            "height":0.1
         },
     )
-    success = RewTerm(
-        func=isaac_mdp.is_terminated_term,  # pyright: ignore[reportArgumentType]
-        weight=10.0,
-        params={"term_keys": ["success"]},
+
+    grasp_orientation_error=RewTerm(
+        func=grasp_orientation_error,
+        weight=-0.1,
     )
-    action_rate = RewTerm(
+
+    grasp_orientation_tracking=RewTerm(
+        func=grasp_orientation_error_tanh,
+        weight=0.1,
+        params={"std": 0.25},
+    )
+
+    grasp_below_object=RewTerm(
+        func=grasp_below_object_penalty,
+        weight=-1.0,
+        params={"margin":0.0},
+    )
+
+    action_rate=RewTerm(
         func=isaac_mdp.action_rate_l2,
         weight=-0.0001,
     )
+
     action_magnitude=RewTerm(
         func=isaac_mdp.action_l2,
-        weight=-0.005
-    )
-    joint_velocity = RewTerm(
-        func=isaac_mdp.joint_vel_l2,
-        weight=-0.0001,
-        params={"asset_cfg": SceneEntityCfg("robot", joint_names=["joint[1-6]"])},
+        weight=-0.001,
     )
 
+    joint_velocity=RewTerm(
+        func=isaac_mdp.joint_vel_l2,
+        weight=-0.0001,
+        params={
+            "asset_cfg":SceneEntityCfg(
+                "robot",
+                joint_names=["joint[1-6]"],
+            )
+        },
+    )
 
 @configclass
 class TerminationsCfg:
     """Episode termination conditions."""
 
-    success = DoneTerm(
-        func=isaac_mdp.pose_command_success,
-        params={"command_name": "ee_pose"},
-    )
     time_out = DoneTerm(
         func=isaac_mdp.time_out,
         time_out=True,
@@ -248,14 +356,14 @@ class ReachEnvCfg(ManagerBasedRLEnvCfg):
         dt=1.0 / 480.0,
         gravity=(0.0, 0.0, -9.81),
         physics=NewtonCfg(
-            solver_cfg=FeatherstoneSolverCfg(),
+            solver_cfg=MJWarpSolverCfg(),
             use_cuda_graph=False,
         ),
     )
     scene: ReachSceneCfg=ReachSceneCfg(num_envs=16, env_spacing=4.0)
     actions: ActionsCfg=ActionsCfg()
     observations: ObservationsCfg=ObservationsCfg()
-    commands: CommandsCfg=CommandsCfg()
+    commands=None
     events: EventCfg=EventCfg()
     rewards: RewardsCfg=RewardsCfg()
     terminations: TerminationsCfg=TerminationsCfg()
@@ -270,4 +378,3 @@ class ReachEnvCfg(ManagerBasedRLEnvCfg):
     def play_mode(self) -> None:
         """Display the target and current end-effector poses during playback."""
         super().play_mode()
-        self.commands.ee_pose.debug_vis = True
