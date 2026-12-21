@@ -140,7 +140,6 @@ class ActionsCfg:
         use_default_offset=True,
     )
 
-    '''
     gripper_action = isaac_mdp.AbsBinaryJointPositionActionCfg(
         asset_name="robot",
         joint_names=["finger_joint[1-2]"],
@@ -148,7 +147,6 @@ class ActionsCfg:
         close_command_expr={"finger_joint[1-2]": 0.0},
         threshold=0.0,
     )
-    '''
 
 @configclass
 class ObservationsCfg:
