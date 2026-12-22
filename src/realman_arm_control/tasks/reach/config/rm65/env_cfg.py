@@ -19,7 +19,7 @@ from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 from isaaclab_newton.physics import NewtonCfg, MJWarpSolverCfg
-from isaaclab.sensors import FrameTransformerCfg
+from isaaclab.sensors import ContactSensorCfg, FrameTransformerCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
 from realman_arm_control.assets import RM65_PANDA_HAND_CFG
 from isaaclab_tasks.core.lift import mdp as lift_mdp
@@ -46,11 +46,13 @@ class CommandsCfg:
         resampling_time_range=(12.0,12.0),
         debug_vis=False,
         ranges=lift_mdp.ObjectUniformPoseCommandCfg.Ranges(
-            pos_x=(0.25,0.45),
+            # The robot is mounted on the right side of the table and faces
+            # toward its local negative x direction.
+            pos_x=(-0.45,-0.25),
             pos_y=(-0.15,0.15),
             pos_z=(0.12,0.15),
-            roll=(-3.14,3.14),
-            pitch=(-3.14,3.14),
+            roll=(0.0,0.0),
+            pitch=(0.0,0.0),
             yaw=(0.0,0.0),
         )
     )
@@ -84,7 +86,7 @@ class ReachSceneCfg(InteractiveSceneCfg):
     # 物块
     object:RigidObjectCfg=RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Object",
-        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.80, 0.0, 0.225)),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.32, 0.0, 0.225)),
         spawn=sim_utils.CuboidCfg(
             size=(0.08, 0.04, 0.04),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=False),
@@ -102,7 +104,7 @@ class ReachSceneCfg(InteractiveSceneCfg):
         prim_path="{ENV_REGEX_NS}/Robot",
         init_state=replace(
             RM65_PANDA_HAND_CFG.init_state,
-            pos=(0.32, 0.0, 0.20),
+            pos=(0.80, 0.0, 0.20),
             joint_pos={
                 "joint1": 0.0,
                 "joint2": -0.5,
@@ -129,15 +131,35 @@ class ReachSceneCfg(InteractiveSceneCfg):
         debug_vis=True,
     )
 
+    left_finger_object_contact = ContactSensorCfg(
+        prim_path=(
+            "{ENV_REGEX_NS}/Robot/Geometry/base_link/Link1/Link2/Link3/Link4/"
+            "Link5/Link6/PandaHand/Geometry/hand/left_finger"
+        ),
+        filter_prim_paths_expr=["{ENV_REGEX_NS}/Object"],
+    )
+
+    right_finger_object_contact = ContactSensorCfg(
+        prim_path=(
+            "{ENV_REGEX_NS}/Robot/Geometry/base_link/Link1/Link2/Link3/Link4/"
+            "Link5/Link6/PandaHand/Geometry/hand/right_finger"
+        ),
+        filter_prim_paths_expr=["{ENV_REGEX_NS}/Object"],
+    )
+
+    def __post_init__(self):
+        super().__post_init__() #pyright: ignore
+        self.robot.spawn.activate_contact_sensors = True #pyright: ignore
+
 @configclass
 class ActionsCfg:
     """RM65 arm position and Panda gripper open/close actions."""
 
-    arm_action = isaac_mdp.JointPositionActionCfg(
+    arm_action = isaac_mdp.RelativeJointPositionActionCfg(
         asset_name="robot",
         joint_names=["joint[1-6]"],
-        scale=0.5,
-        use_default_offset=True,
+        scale=0.1,
+        use_zero_offset=True,
     )
 
     gripper_action = isaac_mdp.AbsBinaryJointPositionActionCfg(
@@ -219,6 +241,8 @@ class ObservationsCfg:
 @configclass
 class EventCfg:
     """Reset events."""
+
+    '''
     # 机械臂物理材质随机化
     robot_physics_material=EventTerm(
         func=isaac_mdp.randomize_rigid_body_material, # pyright: ignore[reportArgumentType]
@@ -282,7 +306,7 @@ class EventCfg:
         func=isaac_mdp.randomize_joint_parameters, # pyright: ignore
         mode="startup",
         params={
-            "asset_cfg":SceneEntityCfg("robot",joint_names=".*"),
+            "asset_cfg":SceneEntityCfg("robot",joint_names=["joint[1-6]"]),
             "friction_distribution_params":(0.8,1.2),
             "operation":"scale",
         }
@@ -304,11 +328,11 @@ class EventCfg:
         func=isaac_mdp.randomize_physics_scene_gravity, #pyright: ignore
         mode="reset",
         params={
-            "gravity_distribution_params":([0.0,0.0,0.0],[0.0,0.0,0.0]),
+            "gravity_distribution_params":([0.0,0.0,-9.81],[0.0,0.0,-9.81]),
             "operation":"abs"
         }
     )
-
+    '''
     conditional_reset=EventTerm(
         func="isaaclab_tasks.core.lift.mdp.events:conditional_reset", #pyright: ignore
         mode="reset",
@@ -343,9 +367,11 @@ class EventCfg:
                     mode="reset",
                     params={
                         "pose_range":{
-                            "x":(-0.2,0.2),
-                            "y":(-0.2,0.2),
-                            "z":(0.0,0.2),
+                            # Relative to the object's default position
+                            # (0.32, 0.0, 0.225): world x is 0.27--0.47 m.
+                            "x":(-0.05,0.15),
+                            "y":(-0.15,0.15),
+                            "z":(0.0,0.0),
                             "roll":(0.0,0.0),
                             "pitch":(0.0,0.0),
                             "yaw":(0.0,0.0)
@@ -380,26 +406,17 @@ class EventCfg:
 class RewardsCfg:
     """Position-reaching rewards."""
 
-    '''
-    object_position_error
-    object_position_tracking
-    action_rate
-    action_magnitude
-    joint_velocity
-    '''
+
     object_position_error=RewTerm(
         func=object_grasp_distance,
         weight=-0.2,
-        params={"height":0.1}
+        params={"height":0.0}
     )
 
     object_position_tracking=RewTerm(
         func=object_grasp_distance_tanh,
         weight=0.2,
-        params={
-            "std":0.1,
-            "height":0.1
-        },
+        params={"std":0.1,"height":0.0},
     )
 
     grasp_orientation_error=RewTerm(
@@ -411,12 +428,6 @@ class RewardsCfg:
         func=grasp_orientation_error_tanh,
         weight=0.1,
         params={"std": 0.25},
-    )
-
-    grasp_below_object=RewTerm(
-        func=grasp_below_object_penalty,
-        weight=-1.0,
-        params={"margin":0.0},
     )
 
     action_rate=RewTerm(
@@ -440,13 +451,83 @@ class RewardsCfg:
         },
     )
 
+    grasp_below_object = RewTerm(
+        func=grasp_below_object_penalty,
+        weight=-1.0,
+        params={"margin": 0.0},
+    )
+
+    object_target_progress = RewTerm(
+        func=lift_mdp.position_command_progress, #pyright: ignore
+        weight=5.0,
+        params={
+            "asset_cfg": SceneEntityCfg("robot"),
+            "align_asset_cfg": SceneEntityCfg("object"),
+            "command_name": "object_pose",
+            "min_improvement": 0.0025,
+            "thumb_name": "left_finger_object_contact",
+            "finger_names": ["right_finger_object_contact"],
+            "contact_threshold": 0.01,
+        },
+    )
+
+    good_finger_contact=RewTerm(
+        func=lift_mdp.contacts,
+        weight=0.75,
+        params={
+            "threshold":0.01,
+            "thumb_name":"left_finger_object_contact",
+            "finger_names":["right_finger_object_contact"],
+        }
+    )
+
+    success = RewTerm(
+        func=lift_mdp.success_reward, #pyright: ignore
+        weight=10.0,
+        params={
+            "asset_cfg": SceneEntityCfg("robot"),
+            "align_asset_cfg": SceneEntityCfg("object"),
+            "command_name": "object_pose",
+            "pos_std": 0.05,
+            "rot_std": None,
+            "thumb_name": "left_finger_object_contact",
+            "finger_names": ["right_finger_object_contact"],
+            "contact_threshold": 0.01,
+        },
+    )
+
+    early_termination=RewTerm(
+        func=isaac_mdp.is_terminated_term, #pyright: ignore
+        weight=-50.0,
+        params={"term_keys": ["abnormal_robot"]},
+    )
+
 @configclass
 class TerminationsCfg:
     """Episode termination conditions."""
 
-    time_out = DoneTerm(
-        func=isaac_mdp.time_out,
-        time_out=True,
+    time_out = DoneTerm(func=isaac_mdp.time_out,time_out=True)
+
+    object_out_of_bound = DoneTerm(
+        func=lift_mdp.out_of_bound, # pyright: ignore
+        params={
+            "in_bound_range": {
+                "x": (-0.01, 1.11),
+                "y": (-0.58, 0.58),
+                "z": (0.19, 1.20),
+            },
+            "asset_cfg": SceneEntityCfg("object"),
+        },
+    )
+
+    abnormal_robot=DoneTerm(
+        func=lift_mdp.abnormal_robot_state,
+        params={
+            "asset_cfg":SceneEntityCfg(
+                "robot",
+                joint_names=["joint[1-6]"],
+            )
+        }
     )
 
 @configclass
@@ -490,7 +571,7 @@ class ReachEnvCfg(ManagerBasedRLEnvCfg):
     events: EventCfg=EventCfg()
     rewards: RewardsCfg=RewardsCfg()
     terminations: TerminationsCfg=TerminationsCfg()
-    curriculum: CurriculumCfg=CurriculumCfg()
+    curriculum: CurriculumCfg|None=None
 
     def __post_init__(self) -> None:
         """Set simulation timing and episode parameters."""
