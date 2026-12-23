@@ -532,22 +532,39 @@ class TerminationsCfg:
 
 @configclass
 class CurriculumCfg:
+
+    adr=CurrTerm(
+        func=lift_mdp.DifficultyScheduler, #pyright: ignore
+        params={
+            "init_difficulty":0,
+            "min_difficulty":0,
+            "max_difficulty":10,
+            "success_term_name":"success",
+        }
+    )
+
     # 动作变化率
     action_rate=CurrTerm(
-        func=isaac_mdp.modify_reward_weight,# pyright: ignore[reportArgumentType]
+        func=lift_mdp.modify_term_cfg,# pyright:ignore
         params={
-            "term_name":"action_rate",
-            "weight":-0.005,
-            "num_steps":4500
+            "address":"rewards.action_rate.weight",
+            "modify_fn":lift_mdp.difficulty_interpolate_float,
+            "modify_params":{
+                "initial_value":-1.0e-4,
+                "final_value":-5.0e-3,
+            }
         }
     )
     # 关节速度
-    joint_vel=CurrTerm(
-        func=isaac_mdp.modify_reward_weight,# pyright: ignore[reportArgumentType]
+    joint_velocity=CurrTerm(
+        func=lift_mdp.modify_term_cfg,# pyright: ignore[reportArgumentType]
         params={
-            "term_name":"joint_velocity",
-            "weight":-0.001,
-            "num_steps":4500,
+            "address":"rewards.joint_velocity.weight",
+            "modify_fn":lift_mdp.difficulty_interpolate_float,
+            "modify_params":{
+                "initial_value":-1.0e-4,
+                "final_value":-1.0e-3,
+            }
         }
     )
 
@@ -572,7 +589,7 @@ class ReachEnvCfg(ManagerBasedRLEnvCfg):
     events: EventCfg=EventCfg()
     rewards: RewardsCfg=RewardsCfg()
     terminations: TerminationsCfg=TerminationsCfg()
-    curriculum: CurriculumCfg|None=None
+    curriculum: CurriculumCfg|None=CurriculumCfg()
 
     def __post_init__(self) -> None:
         """Set simulation timing and episode parameters."""
