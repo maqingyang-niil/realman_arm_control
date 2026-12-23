@@ -15,6 +15,12 @@ if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
 '''
+目标位置的3维观测
+'''
+def target_object_position_b(env:ManagerBasedRLEnv)->torch.Tensor:
+    return env.command_manager.get_command("object_pose")[:,:3]
+
+'''
 计算物体相对于机械臂root坐标系的方向
 '''
 def object_quat_b(

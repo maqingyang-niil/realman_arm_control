@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import torch
 from isaaclab.envs import ManagerBasedEnv
 from isaaclab.utils.math import quat_error_magnitude, quat_mul
+from isaaclab_tasks.core.lift import mdp as lift_mdp
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
@@ -45,3 +46,15 @@ def grasp_below_object_penalty(env:ManagerBasedEnv,margin:float=0.0)->torch.Tens
     grasp_z=env.scene["grasp_frame"].data.target_pos_w.torch[:,0,2]
     return torch.clamp(object_z+margin-grasp_z,min=0.0)
 
+'''
+统计任务成功率
+'''
+class TaskSuccessReward(lift_mdp.success_reward):
+    """Success reward that also logs the episode task success rate."""
+
+    def reset(self,env_ids=None)->None:
+        ids=slice(None) if env_ids is None else env_ids
+        self._env.extras.setdefault("log",{})[
+            "Metrics/task_success_rate"
+        ]=self.succeeded[ids].float().mean()
+        super().reset(env_ids)

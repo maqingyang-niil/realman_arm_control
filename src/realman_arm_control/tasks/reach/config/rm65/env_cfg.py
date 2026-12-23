@@ -27,14 +27,15 @@ from realman_arm_control.tasks.reach.mdp.observations import (
     object_position_in_robot_root_frame,
     grasp_pose_b,
     object_quat_b,
-
+    target_object_position_b,
 )
 from realman_arm_control.tasks.reach.mdp.rewards import (
     object_grasp_distance,
     object_grasp_distance_tanh,
     grasp_orientation_error,
     grasp_orientation_error_tanh,
-    grasp_below_object_penalty
+    grasp_below_object_penalty,
+    TaskSuccessReward,
 )
 
 @configclass
@@ -177,9 +178,8 @@ class ObservationsCfg:
     @configclass
     class PolicyCfg(ObsGroup):
         # 移动到的目标位置
-        target_object_pose_b=ObsTerm(
-            func=isaac_mdp.generated_commands,
-            params={"command_name":"object_pose"},
+        target_object_position_b=ObsTerm(
+            func=target_object_position_b,
             noise=Unoise(n_min=-0.0,n_max=0.0))
 
         # 上一步动作
@@ -482,7 +482,7 @@ class RewardsCfg:
     )
 
     success = RewTerm(
-        func=lift_mdp.success_reward, #pyright: ignore
+        func=TaskSuccessReward, #pyright: ignore
         weight=10.0,
         params={
             "asset_cfg": SceneEntityCfg("robot"),
@@ -499,7 +499,7 @@ class RewardsCfg:
     early_termination=RewTerm(
         func=isaac_mdp.is_terminated_term, #pyright: ignore
         weight=-50.0,
-        params={"term_keys": ["abnormal_robot"]},
+        params={"term_keys": ["abnormal_robot","object_out_of_bound"]},
     )
 
 @configclass
@@ -557,10 +557,11 @@ class ReachEnvCfg(ManagerBasedRLEnvCfg):
 
     sim: SimulationCfg = SimulationCfg(
         device="cpu",
-        dt=1.0 / 480.0,
+        dt=1.0 / 120.0,
         gravity=(0.0, 0.0, -9.81),
         physics=NewtonCfg(
             solver_cfg=MJWarpSolverCfg(),
+            num_substeps=2,
             use_cuda_graph=False,
         ),
     )
@@ -575,7 +576,7 @@ class ReachEnvCfg(ManagerBasedRLEnvCfg):
 
     def __post_init__(self) -> None:
         """Set simulation timing and episode parameters."""
-        self.decimation = 16
+        self.decimation = 4
         self.episode_length_s = 12.0
         self.sim.render_interval = self.decimation
 
