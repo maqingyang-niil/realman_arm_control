@@ -69,9 +69,6 @@ class ReachSceneCfg(InteractiveSceneCfg):
         spawn=sim_utils.DomeLightCfg(intensity=2000.0, color=(1.0,1.0,1.0)),
     )
 
-    # 地面
-    #ground=AssetBaseCfg(prim_path="/World/Ground",spawn=sim_utils.GroundPlaneCfg(size=(20.0,20.0),color=(0.30, 0.33, 0.36)),collision_group=-1,)
-
     # 桌子
     table=AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Table",
@@ -322,17 +319,17 @@ class EventCfg:
             "operation":"scale",
         }
     )
-
+    '''
     # 可变重力
     variable_gravity=EventTerm(
         func=isaac_mdp.randomize_physics_scene_gravity, #pyright: ignore
         mode="reset",
         params={
-            "gravity_distribution_params":([0.0,0.0,-9.81],[0.0,0.0,-9.81]),
-            "operation":"abs"
-        }
+            "gravity_distribution_params":((0.0,0.0,0.0),(0.0,0.0,0.0)),
+            "operation":"abs",
+        },
     )
-    '''
+
     conditional_reset=EventTerm(
         func="isaaclab_tasks.core.lift.mdp.events:conditional_reset", #pyright: ignore
         mode="reset",
@@ -384,6 +381,36 @@ class EventCfg:
                         "asset_cfg":SceneEntityCfg("object"),
                     },
                 ),
+                "reset_object_to_grasp":EventTerm(
+                    func=lift_mdp.reset_to_grasp,# pyright: ignore
+                    mode="reset",
+                    params={
+                        "probability":0.75,
+                        "target_cfg":SceneEntityCfg(
+                            "robot",
+                            body_names=["hand"],
+                        ),
+                        "gripper_cfg":SceneEntityCfg(
+                            "robot",
+                            joint_names=["finger_joint[1-2]"],
+                        ),
+                        "pose_range":{
+                            "x":(-0.002,0.002),
+                            "y":(-0.002,0.002),
+                            "z":(0.101,0.105),
+                        },
+                        "grasp_configs":[
+                            (
+                                sim_utils.CuboidCfg(
+                                    size=(0.08,0.04,0.04),
+                                ),
+                                0.021,
+                                (0.0,0.0,0.0,1.0),
+                            ),
+                        ],
+                        "asset_cfg":SceneEntityCfg("object"),
+                    },
+                ),
             },
             "valid_criteria":{
                 "object_robot_clearance":lift_mdp.MeshClearanceCfg(
@@ -394,7 +421,7 @@ class EventCfg:
                     min_clearance=0.0,
                 ),
             },
-            "buffer_size_per_group":64,
+            "buffer_size_per_group":1024,
             "max_prefill_iters":2000,
             "diversity_feature":None,
             "success_monitor":None,
@@ -409,13 +436,13 @@ class RewardsCfg:
 
     object_position_error=RewTerm(
         func=object_grasp_distance,
-        weight=-0.2,
+        weight=-0.02,
         params={"height":0.0}
     )
 
     object_position_tracking=RewTerm(
         func=object_grasp_distance_tanh,
-        weight=0.2,
+        weight=0.05,
         params={"std":0.1,"height":0.0},
     )
 
@@ -473,7 +500,7 @@ class RewardsCfg:
 
     good_finger_contact=RewTerm(
         func=lift_mdp.contacts,
-        weight=0.75,
+        weight=0.1,
         params={
             "threshold":0.01,
             "thumb_name":"left_finger_object_contact",
@@ -557,7 +584,7 @@ class CurriculumCfg:
     )
     # 关节速度
     joint_velocity=CurrTerm(
-        func=lift_mdp.modify_term_cfg,# pyright: ignore[reportArgumentType]
+        func=lift_mdp.modify_term_cfg,# pyright: ignore
         params={
             "address":"rewards.joint_velocity.weight",
             "modify_fn":lift_mdp.difficulty_interpolate_float,
@@ -566,6 +593,28 @@ class CurriculumCfg:
                 "final_value":-1.0e-3,
             }
         }
+    )
+
+    gravity_adr = CurrTerm(
+        func=lift_mdp.modify_term_cfg,# pyright: ignore
+        params={
+            "address": (
+                "events.variable_gravity."
+                "params.gravity_distribution_params"
+            ),
+            "modify_fn":lift_mdp.initial_final_interpolate_fn,# pyright: ignore
+            "modify_params": {
+                "initial_value": (
+                    (0.0, 0.0, 0.0),
+                    (0.0, 0.0, 0.0),
+                ),
+                "final_value": (
+                    (0.0, 0.0, -9.81),
+                    (0.0, 0.0, -9.81),
+                ),
+                "difficulty_term_str": "adr",
+            },
+        },
     )
 
 @configclass
