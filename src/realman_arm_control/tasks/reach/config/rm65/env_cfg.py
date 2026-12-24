@@ -18,11 +18,16 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
-from isaaclab_newton.physics import NewtonCfg, MJWarpSolverCfg
 from isaaclab.sensors import ContactSensorCfg, FrameTransformerCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
 from realman_arm_control.assets import RM65_PANDA_HAND_CFG
 from isaaclab_tasks.core.lift import mdp as lift_mdp
+from isaaclab_newton.physics import (
+    NewtonCfg,
+    MJWarpSolverCfg,
+    NewtonCollisionPipelineCfg,
+    NewtonShapeCfg,
+)
 from realman_arm_control.tasks.reach.mdp.observations import (
     object_position_in_robot_root_frame,
     grasp_pose_b,
@@ -30,10 +35,6 @@ from realman_arm_control.tasks.reach.mdp.observations import (
     target_object_position_b,
 )
 from realman_arm_control.tasks.reach.mdp.rewards import (
-    object_grasp_distance,
-    object_grasp_distance_tanh,
-    grasp_orientation_error,
-    grasp_orientation_error_tanh,
     grasp_below_object_penalty,
     TaskSuccessReward,
 )
@@ -185,7 +186,7 @@ class ObservationsCfg:
         def __post_init__(self):
             self.enable_corruption=True
             self.concatenate_terms=True
-            self.history_length=3
+            self.history_length=5
 
     @configclass
     class ProprioObsCfg(ObsGroup):
@@ -216,7 +217,7 @@ class ObservationsCfg:
         def __post_init__(self):
             self.enable_corruption=True
             self.concatenate_terms=True
-            self.history_length=3
+            self.history_length=5
 
     @configclass
     class PerceptionObsCfg(ObsGroup):
@@ -229,7 +230,7 @@ class ObservationsCfg:
         def __post_init__(self) -> None:
             self.enable_corruption=True
             self.concatenate_terms=True
-            self.history_length=3
+            self.history_length=5
 
     policy: PolicyCfg = PolicyCfg()
     proprio: ProprioObsCfg=ProprioObsCfg()
@@ -420,11 +421,23 @@ class EventCfg:
                     num_object_points=64,
                     min_clearance=0.0,
                 ),
+                "robot_table_clearance": lift_mdp.SlabClearanceCfg(
+                    asset_name="robot",
+                    # The base is mounted on the tabletop; exclude it from clearance checks.
+                    body_names=["Link[1-6]", "hand", "left_finger", "right_finger"],
+                    object_name="object",
+                    obstacle_slabs=[((-0.05, 1.15), (-0.6, 0.6), 0.20)],
+                    num_object_points=64,
+                    # The table-reset object starts 5 mm above the tabletop.
+                    min_clearance=0.002,
+                ),
             },
             "buffer_size_per_group":1024,
             "max_prefill_iters":2000,
             "diversity_feature":None,
-            "success_monitor":None,
+            "success_monitor":lift_mdp.SuccessMonitorCfg(
+                target_success_rate=0.5,
+            ),
         }
     )
 
@@ -434,27 +447,19 @@ class RewardsCfg:
     """Position-reaching rewards."""
 
 
-    object_position_error=RewTerm(
-        func=object_grasp_distance,
-        weight=-0.02,
-        params={"height":0.0}
-    )
-
-    object_position_tracking=RewTerm(
-        func=object_grasp_distance_tanh,
+    fingers_to_object = RewTerm(
+        func=lift_mdp.object_ee_distance,
         weight=0.05,
-        params={"std":0.1,"height":0.0},
-    )
-
-    grasp_orientation_error=RewTerm(
-        func=grasp_orientation_error,
-        weight=-0.1,
-    )
-
-    grasp_orientation_tracking=RewTerm(
-        func=grasp_orientation_error_tanh,
-        weight=0.1,
-        params={"std": 0.25},
+        params={
+            "std": 0.4,
+            "asset_cfg": SceneEntityCfg(
+                "robot",
+                body_names=["left_finger", "right_finger"],
+            ),
+            "thumb_name": "left_finger_object_contact",
+            "finger_names": ["right_finger_object_contact"],
+            "contact_threshold": 1.0,
+        },
     )
 
     action_rate=RewTerm(
@@ -464,7 +469,7 @@ class RewardsCfg:
 
     action_magnitude=RewTerm(
         func=isaac_mdp.action_l2,
-        weight=-0.001,
+        weight=-0.01,
     )
 
     joint_velocity=RewTerm(
@@ -494,13 +499,25 @@ class RewardsCfg:
             "min_improvement": 0.0025,
             "thumb_name": "left_finger_object_contact",
             "finger_names": ["right_finger_object_contact"],
-            "contact_threshold": 0.01,
+            "contact_threshold": 0.1,
+        },
+    )
+
+    contact_count = RewTerm(
+        func=lift_mdp.contact_count,
+        weight=0.1,
+        params={
+            "threshold": 0.01,
+            "sensor_names": [
+                "left_finger_object_contact",
+                "right_finger_object_contact",
+            ],
         },
     )
 
     good_finger_contact=RewTerm(
         func=lift_mdp.contacts,
-        weight=0.1,
+        weight=0.75,
         params={
             "threshold":0.01,
             "thumb_name":"left_finger_object_contact",
@@ -578,7 +595,7 @@ class CurriculumCfg:
             "modify_fn":lift_mdp.difficulty_interpolate_float,
             "modify_params":{
                 "initial_value":-1.0e-4,
-                "final_value":-5.0e-3,
+                "final_value":-1e-1,
             }
         }
     )
@@ -590,29 +607,29 @@ class CurriculumCfg:
             "modify_fn":lift_mdp.difficulty_interpolate_float,
             "modify_params":{
                 "initial_value":-1.0e-4,
-                "final_value":-1.0e-3,
+                "final_value":-1.0e-1,
             }
         }
     )
 
-    gravity_adr = CurrTerm(
+    gravity_adr=CurrTerm(
         func=lift_mdp.modify_term_cfg,# pyright: ignore
         params={
-            "address": (
+            "address":(
                 "events.variable_gravity."
                 "params.gravity_distribution_params"
             ),
             "modify_fn":lift_mdp.initial_final_interpolate_fn,# pyright: ignore
-            "modify_params": {
-                "initial_value": (
+            "modify_params":{
+                "initial_value":(
                     (0.0, 0.0, 0.0),
                     (0.0, 0.0, 0.0),
                 ),
-                "final_value": (
-                    (0.0, 0.0, -9.81),
-                    (0.0, 0.0, -9.81),
+                "final_value":(
+                    (0.0,0.0,-9.81),
+                    (0.0,0.0,-9.81),
                 ),
-                "difficulty_term_str": "adr",
+                "difficulty_term_str":"adr",
             },
         },
     )
@@ -621,13 +638,28 @@ class CurriculumCfg:
 class ReachEnvCfg(ManagerBasedRLEnvCfg):
     """RM65 manager-based position-reaching environment."""
 
-    sim: SimulationCfg = SimulationCfg(
+    sim: SimulationCfg=SimulationCfg(
         device="cpu",
         dt=1.0 / 120.0,
         gravity=(0.0, 0.0, -9.81),
         physics=NewtonCfg(
-            solver_cfg=MJWarpSolverCfg(),
+            solver_cfg=MJWarpSolverCfg(
+                solver="newton",
+                integrator="implicitfast",
+                njmax=300,
+                nconmax=200,
+                impratio=1.0,
+                cone="pyramidal",
+                update_data_interval=2,
+                iterations=100,
+                ls_iterations=50,
+                use_mujoco_contacts=False,
+                ccd_iterations=35,
+            ),
+            collision_cfg=NewtonCollisionPipelineCfg(),
+            default_shape_cfg=NewtonShapeCfg(),
             num_substeps=2,
+            debug_mode=False,
             use_cuda_graph=False,
         ),
     )
@@ -640,12 +672,17 @@ class ReachEnvCfg(ManagerBasedRLEnvCfg):
     terminations: TerminationsCfg=TerminationsCfg()
     curriculum: CurriculumCfg|None=CurriculumCfg()
 
-    def __post_init__(self) -> None:
+    def __post_init__(self)->None:
         """Set simulation timing and episode parameters."""
-        self.decimation = 4
-        self.episode_length_s = 12.0
-        self.sim.render_interval = self.decimation
+        self.decimation=4
+        self.episode_length_s=12.0
+        self.sim.render_interval=self.decimation
+        self.commands.object_pose.position_only=True
 
     def play_mode(self) -> None:
-        """Display the target and current end-effector poses during playback."""
+        """Keep playback at the maximum curriculum difficulty."""
         super().play_mode()
+        if self.curriculum is not None:
+            adr_params = self.curriculum.adr.params
+            adr_params["init_difficulty"] = adr_params["max_difficulty"]
+            adr_params["promotion_only"] = True

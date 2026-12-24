@@ -17,13 +17,13 @@ class PPORunnerCfg(RslRlOnPolicyRunnerCfg):
     experiment_name = "rm65_reach"
     obs_groups = {"actor": ["policy","proprio","perception"], "critic": ["policy","proprio","perception"]}
     actor = RslRlMLPModelCfg(
-        hidden_dims=[128, 128],
+        hidden_dims=[256,256,128],
         activation="elu",
         obs_normalization=True,
         distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=0.5),
     )
     critic = RslRlMLPModelCfg(
-        hidden_dims=[128, 128],
+        hidden_dims=[256,256,128],
         activation="elu",
         obs_normalization=True,
     )
