@@ -36,6 +36,7 @@ from realman_arm_control.tasks.reach.mdp.observations import (
 )
 from realman_arm_control.tasks.reach.mdp.rewards import (
     TaskSuccessReward,
+    GraspStageReward,
 )
 from realman_arm_control.tasks.reach.mdp.terminations import abnormal_robot_state
 
@@ -145,7 +146,7 @@ class ReachSceneCfg(InteractiveSceneCfg):
                 offset=OffsetCfg(pos=(0.0,0.0,0.1034))
             ),
         ],
-        debug_vis=True,
+        debug_vis=False,
     )
 
     left_finger_object_contact = ContactSensorCfg(
@@ -473,7 +474,7 @@ class EventCfg:
                     min_clearance=0.002,
                 ),
             },
-            "buffer_size_per_group":1024,
+            "buffer_size_per_group":2048,
             # Allow enough reset rolls even for single-environment playback.
             "max_prefill_iters":20_000,
             "diversity_feature":None,
@@ -487,22 +488,6 @@ class EventCfg:
 @configclass
 class RewardsCfg:
     """Position-reaching rewards."""
-
-
-    fingers_to_object = RewTerm(
-        func=lift_mdp.object_ee_distance,
-        weight=0.2,
-        params={
-            "std": 0.4,
-            "asset_cfg": SceneEntityCfg(
-                "robot",
-                body_names=["left_finger", "right_finger"],
-            ),
-            "thumb_name": "left_finger_object_contact",
-            "finger_names": ["right_finger_object_contact"],
-            "contact_threshold": 1.0,
-        },
-    )
 
     action_rate=RewTerm(
         func=isaac_mdp.action_rate_l2,
@@ -525,7 +510,6 @@ class RewardsCfg:
         },
     )
 
-    # Penalize exceeding the arm's nominal speed even at the lowest ADR difficulty.
     joint_velocity_limits = RewTerm(
         func=isaac_mdp.joint_vel_limits,
         weight=-0.1,
@@ -537,7 +521,7 @@ class RewardsCfg:
 
     object_target_progress = RewTerm(
         func=lift_mdp.position_command_progress, #pyright: ignore
-        weight=5.0,
+        weight=0.5,
         params={
             "asset_cfg": SceneEntityCfg("robot"),
             "align_asset_cfg": SceneEntityCfg("object"),
@@ -549,40 +533,15 @@ class RewardsCfg:
         },
     )
 
-    contact_count = RewTerm(
-        func=lift_mdp.contact_count,
-        weight=0.1,
-        params={
-            "threshold": 0.01,
-            "sensor_names": [
-                "left_finger_object_contact",
-                "right_finger_object_contact",
-            ],
-        },
-    )
-
-    good_finger_contact=RewTerm(
-        func=lift_mdp.contacts,
-        weight=0.75,
-        params={
-            "threshold":0.01,
-            "thumb_name":"left_finger_object_contact",
-            "finger_names":["right_finger_object_contact"],
-        }
-    )
-
     success = RewTerm(
-        func=TaskSuccessReward, #pyright: ignore
-        weight=10.0,
+        func=GraspStageReward,# pyright: ignore
+        weight=1.0,
         params={
-            "asset_cfg": SceneEntityCfg("robot"),
-            "align_asset_cfg": SceneEntityCfg("object"),
-            "command_name": "object_pose",
-            "pos_std": 0.05,
-            "rot_std": None,
-            "thumb_name": "left_finger_object_contact",
-            "finger_names": ["right_finger_object_contact"],
+            "reach_threshold": 0.08,
             "contact_threshold": 0.01,
+            "goal_threshold": 0.05,
+            "stage_bonuses": (0.5, 1.0, 3.0, 10.0),
+            "progress_gain": 2.0,
         },
     )
 
