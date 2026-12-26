@@ -11,11 +11,14 @@ from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPp
 @configclass
 class PPORunnerCfg(RslRlOnPolicyRunnerCfg):
     device = "cpu"
-    num_steps_per_env = 24
+    num_steps_per_env = 32
     max_iterations = 500_000
     save_interval = 1000
     experiment_name = "rm65_reach"
-    obs_groups = {"actor": ["policy","proprio","perception"], "critic": ["policy","proprio","perception"]}
+    obs_groups = {
+        "actor": ["policy", "proprio", "perception"],
+        "critic": ["policy", "proprio", "perception", "privileged"],
+    }
     actor = RslRlMLPModelCfg(
         hidden_dims=[256,256,128],
         activation="elu",
@@ -36,8 +39,8 @@ class PPORunnerCfg(RslRlOnPolicyRunnerCfg):
         num_mini_batches=4,
         learning_rate=1.0e-3,
         schedule="adaptive",
-        gamma=0.99,
-        lam=0.95,
+        gamma=0.995,
+        lam=0.90,
         desired_kl=0.01,
         max_grad_norm=1.0,
     )

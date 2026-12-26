@@ -41,7 +41,7 @@ RM65_CFG = ArticulationCfg(
             joint_effort_limit=60.0,
             joint_velocity_limit=3.14,
             stiffness=150.0,
-            damping=7.0,
+            damping=14.0,
             armature=0.05,
         ),
         "elbow": ImplicitActuatorCfg(
@@ -49,7 +49,7 @@ RM65_CFG = ArticulationCfg(
             joint_effort_limit=30.0,
             joint_velocity_limit=3.14,
             stiffness=100.0,
-            damping=5.0,
+            damping=10.0,
             armature=0.03,
         ),
         "wrist": ImplicitActuatorCfg(
@@ -57,7 +57,7 @@ RM65_CFG = ArticulationCfg(
             joint_effort_limit=10.0,
             joint_velocity_limit=3.14,
             stiffness=25.0,
-            damping=1.0,
+            damping=3.0,
             armature=0.01,
         ),
     },

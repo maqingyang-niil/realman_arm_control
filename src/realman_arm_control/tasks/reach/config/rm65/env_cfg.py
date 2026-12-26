@@ -35,9 +35,14 @@ from realman_arm_control.tasks.reach.mdp.observations import (
     target_object_position_b,
 )
 from realman_arm_control.tasks.reach.mdp.rewards import (
-    grasp_below_object_penalty,
     TaskSuccessReward,
 )
+from realman_arm_control.tasks.reach.mdp.terminations import abnormal_robot_state
+
+# Keep the arm's rated speed separate from the solver request and emergency cutoff.
+ARM_NOMINAL_VELOCITY = 3.14
+ARM_SOLVER_VELOCITY = 6.28
+ARM_ABNORMAL_VELOCITY = 12.56
 
 @configclass
 class CommandsCfg:
@@ -50,9 +55,10 @@ class CommandsCfg:
         ranges=lift_mdp.ObjectUniformPoseCommandCfg.Ranges(
             # The robot is mounted on the right side of the table and faces
             # toward its local negative x direction.
-            pos_x=(-0.45,-0.25),
-            pos_y=(-0.15,0.15),
-            pos_z=(0.12,0.15),
+            # IK-checked top-down grasp workspace (relative to robot base).
+            pos_x=(-0.35,-0.25),
+            pos_y=(-0.10,0.10),
+            pos_z=(0.20,0.25),
             roll=(0.0,0.0),
             pitch=(0.0,0.0),
             yaw=(0.0,0.0),
@@ -101,16 +107,28 @@ class ReachSceneCfg(InteractiveSceneCfg):
     robot: ArticulationCfg = replace(
         RM65_PANDA_HAND_CFG,
         prim_path="{ENV_REGEX_NS}/Robot",
+        actuators={
+            name: replace(
+                actuator,
+                actuator_velocity_limit=ARM_NOMINAL_VELOCITY,
+                joint_velocity_limit=ARM_SOLVER_VELOCITY,
+            )
+            if name in ("shoulder", "elbow", "wrist")
+            else actuator
+            for name, actuator in RM65_PANDA_HAND_CFG.actuators.items()
+        },
         init_state=replace(
             RM65_PANDA_HAND_CFG.init_state,
             pos=(0.80, 0.0, 0.20),
+            # IK-checked ready pose: grasp center (0.60, 0.0, 0.55) m in
+            # environment coordinates; hand approaches forward/down at ~45.6 deg.
             joint_pos={
                 "joint1": 0.0,
-                "joint2": -0.5,
-                "joint3": 0.8,
+                "joint2": -0.71142,
+                "joint3": 1.84630,
                 "joint4": 0.0,
-                "joint5": 0.4,
-                "joint6": 0.0,
+                "joint5": 1.21071,
+                "joint6": -0.04442,
                 "finger_joint1": 0.04,
                 "finger_joint2": 0.04,
             },
@@ -232,9 +250,29 @@ class ObservationsCfg:
             self.concatenate_terms=True
             self.history_length=5
 
+    @configclass
+    class PrivilegedObsCfg(ObsGroup):
+        # 仿真中的指尖接触力，仅供 Critic 使用。
+        contact = ObsTerm(
+            func=lift_mdp.fingers_contact_force_b,
+            params={
+                "contact_sensor_names": [
+                    "left_finger_object_contact",
+                    "right_finger_object_contact",
+                ],
+            },
+            clip=(-20.0, 20.0),
+        )
+
+        def __post_init__(self):
+            self.enable_corruption=False
+            self.concatenate_terms=True
+            self.history_length=5
+
     policy: PolicyCfg = PolicyCfg()
     proprio: ProprioObsCfg=ProprioObsCfg()
     perception: PerceptionObsCfg=PerceptionObsCfg()
+    privileged: PrivilegedObsCfg=PrivilegedObsCfg()
 
 @configclass
 class EventCfg:
@@ -340,7 +378,9 @@ class EventCfg:
                     func=isaac_mdp.reset_joints_by_offset,
                     mode="reset",
                     params={
-                        "position_range":(-0.1,0.1),
+                        # Expand exploration around the ready pose without
+                        # exceeding its verified soft-joint-limit margin.
+                        "position_range":(-0.3,0.3),
                         "velocity_range":(0.0,0.0),
                         "asset_cfg":SceneEntityCfg(
                             "robot",
@@ -366,10 +406,11 @@ class EventCfg:
                     params={
                         "pose_range":{
                             # Relative to the object's default position
-                            # (0.32, 0.0, 0.225): world x is 0.27--0.47 m.
-                            "x":(-0.05,0.15),
-                            "y":(-0.15,0.15),
-                            "z":(0.0,0.0),
+                            # (0.32, 0.0, 0.225): IK-checked world x=0.42--0.50 m,
+                            # y=-0.10--0.10 m, z=0.225--0.325 m.
+                            "x":(0.10,0.18),
+                            "y":(-0.10,0.10),
+                            "z":(0.0,0.10),
                             "roll":(0.0,0.0),
                             "pitch":(0.0,0.0),
                             "yaw":(0.0,0.0)
@@ -386,7 +427,7 @@ class EventCfg:
                     func=lift_mdp.reset_to_grasp,# pyright: ignore
                     mode="reset",
                     params={
-                        "probability":0.75,
+                        "probability":0.0,
                         "target_cfg":SceneEntityCfg(
                             "robot",
                             body_names=["hand"],
@@ -433,7 +474,8 @@ class EventCfg:
                 ),
             },
             "buffer_size_per_group":1024,
-            "max_prefill_iters":2000,
+            # Allow enough reset rolls even for single-environment playback.
+            "max_prefill_iters":20_000,
             "diversity_feature":None,
             "success_monitor":lift_mdp.SuccessMonitorCfg(
                 target_success_rate=0.5,
@@ -449,7 +491,7 @@ class RewardsCfg:
 
     fingers_to_object = RewTerm(
         func=lift_mdp.object_ee_distance,
-        weight=0.05,
+        weight=0.2,
         params={
             "std": 0.4,
             "asset_cfg": SceneEntityCfg(
@@ -483,10 +525,14 @@ class RewardsCfg:
         },
     )
 
-    grasp_below_object = RewTerm(
-        func=grasp_below_object_penalty,
-        weight=-1.0,
-        params={"margin": 0.0},
+    # Penalize exceeding the arm's nominal speed even at the lowest ADR difficulty.
+    joint_velocity_limits = RewTerm(
+        func=isaac_mdp.joint_vel_limits,
+        weight=-0.1,
+        params={
+            "soft_ratio": 1.0,
+            "asset_cfg": SceneEntityCfg("robot", joint_names=["joint[1-6]"]),
+        },
     )
 
     object_target_progress = RewTerm(
@@ -565,8 +611,9 @@ class TerminationsCfg:
     )
 
     abnormal_robot=DoneTerm(
-        func=lift_mdp.abnormal_robot_state,
+        func=abnormal_robot_state,
         params={
+            "velocity_threshold": ARM_ABNORMAL_VELOCITY,
             "asset_cfg":SceneEntityCfg(
                 "robot",
                 joint_names=["joint[1-6]"],
