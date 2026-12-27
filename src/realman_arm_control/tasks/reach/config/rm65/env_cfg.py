@@ -35,7 +35,6 @@ from realman_arm_control.tasks.reach.mdp.observations import (
     target_object_position_b,
 )
 from realman_arm_control.tasks.reach.mdp.rewards import (
-    TaskSuccessReward,
     GraspStageReward,
     object_target_hold,
     approach_velocity_penalty,
@@ -570,6 +569,9 @@ class RewardsCfg:
             "hold_contact_threshold": 0.1,
             "hold_time": 0.5,
             "max_object_speed": 0.03,
+            "hold_enable_threshold": 0.98,
+            "hold_disable_threshold": 0.90,
+            "initial_object_speed": 0.32,
         },
     )
 
