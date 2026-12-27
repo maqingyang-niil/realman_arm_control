@@ -37,6 +37,8 @@ from realman_arm_control.tasks.reach.mdp.observations import (
 from realman_arm_control.tasks.reach.mdp.rewards import (
     TaskSuccessReward,
     GraspStageReward,
+    object_target_hold,
+    approach_velocity_penalty,
 )
 from realman_arm_control.tasks.reach.mdp.terminations import abnormal_robot_state
 
@@ -474,7 +476,7 @@ class EventCfg:
                     min_clearance=0.002,
                 ),
             },
-            "buffer_size_per_group":2048,
+            "buffer_size_per_group":1024,
             # Allow enough reset rolls even for single-environment playback.
             "max_prefill_iters":20_000,
             "diversity_feature":None,
@@ -519,6 +521,20 @@ class RewardsCfg:
         },
     )
 
+    approach_velocity = RewTerm(
+        func=approach_velocity_penalty,
+        weight=-0.5,
+        params={
+            "near_distance": 0.04,
+            "gate_distance": 0.15,
+            "near_speed": 0.05,
+            "far_speed": 0.35,
+            "speed_std": 0.1,
+            "contact_threshold": 0.1,
+            "hand_cfg": SceneEntityCfg("robot", body_names=["hand"]),
+        },
+    )
+
     object_target_progress = RewTerm(
         func=lift_mdp.position_command_progress, #pyright: ignore
         weight=0.5,
@@ -533,6 +549,15 @@ class RewardsCfg:
         },
     )
 
+    object_target_hold = RewTerm(
+        func=object_target_hold,
+        weight=1.0,
+        params={
+            "std": 0.05,
+            "contact_threshold": 0.1,
+        },
+    )
+
     success = RewTerm(
         func=GraspStageReward,# pyright: ignore
         weight=1.0,
@@ -542,6 +567,9 @@ class RewardsCfg:
             "goal_threshold": 0.05,
             "stage_bonuses": (0.5, 1.0, 3.0, 10.0),
             "progress_gain": 2.0,
+            "hold_contact_threshold": 0.1,
+            "hold_time": 0.5,
+            "max_object_speed": 0.03,
         },
     )
 

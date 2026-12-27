@@ -37,6 +37,7 @@ help:
 	@echo "  make train DEVICE=GPU NUM_ENVS=256"
 	@echo "  make train DEVICE=cuda:1"
 	@echo "  make resume ITERATIONS=2000"
+	@echo "  make resume CHECKPOINT=path/to/model.pt ITERATIONS=2000"
 	@echo "  make play CHECKPOINT=latest"
 	@echo "  make tensorboard TENSORBOARD_PORT=6007"
 
@@ -58,7 +59,7 @@ resume:
 		--max_iterations $(ITERATIONS) \
 		--device $(RUN_DEVICE) \
 		--viz $(TRAIN_VIZ) \
-		--checkpoint latest \
+		--checkpoint "$(CHECKPOINT)" \
 		--resume_optimizer_state \
 		agent.device=$(RUN_DEVICE)
 
