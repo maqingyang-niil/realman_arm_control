@@ -129,24 +129,24 @@ class GraspStageReward(ManagerTermBase):
 
     def _update_hold_curriculum(self, ids):
         # CurriculumManager 在 reward.reset() 之前完成 ADR 更新。
-        adr_term = getattr(self._env.curriculum_manager.cfg, "adr", None)
+        adr_term = getattr(self._env.curriculum_manager.cfg, "adr", None) #pyright:ignore
         adr = getattr(getattr(adr_term, "func", None), "difficulty_frac", 0.0)
         params = self.cfg.params
         enable_threshold = params["hold_enable_threshold"]
         disable_threshold = params["hold_disable_threshold"]
-        if not 0.0 <= disable_threshold < enable_threshold < 1.0:
+        if not 0.0 <= disable_threshold < enable_threshold < 1.0:#pyright:ignore
             raise ValueError("Hold curriculum thresholds must satisfy 0 <= disable < enable < 1.")
 
         # 迟滞：0.98 开启，0.90 关闭，中间区间保留之前的状态。
-        if adr >= enable_threshold:
+        if adr >= enable_threshold:#pyright:ignore
             self.hold_enabled = True
-        elif adr <= disable_threshold:
+        elif adr <= disable_threshold:#pyright:ignore
             self.hold_enabled = False
-        self.hold_difficulty = min(max((adr - enable_threshold) / (1.0 - enable_threshold), 0.0), 1.0) if self.hold_enabled else 0.0
+        self.hold_difficulty = min(max((adr - enable_threshold) / (1.0 - enable_threshold), 0.0), 1.0) if self.hold_enabled else 0.0#pyright:ignore
 
         # 只为刚重置的环境设置阈值，保证同一 episode 内的成功标准不变。
-        hold_time = params["hold_time"] * self.hold_difficulty
-        speed_limit = params["initial_object_speed"] + (params["max_object_speed"] - params["initial_object_speed"]) * self.hold_difficulty
+        hold_time = params["hold_time"] * self.hold_difficulty#pyright:ignore
+        speed_limit = params["initial_object_speed"] + (params["max_object_speed"] - params["initial_object_speed"]) * self.hold_difficulty#pyright:ignore
         self.curriculum_required_steps[ids] = max(1, math.ceil(hold_time / self._env.step_dt))
         self.curriculum_max_speed[ids] = speed_limit if self.hold_enabled else float("inf")
 
