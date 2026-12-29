@@ -35,7 +35,7 @@ from realman_arm_control.tasks.reach.mdp.observations import (
     target_object_position_b,
 )
 from realman_arm_control.tasks.reach.mdp.rewards import (
-    GraspStageReward,
+    GraspStageMetrics,
     object_target_hold,
     approach_velocity_penalty,
 )
@@ -487,22 +487,6 @@ class RewardsCfg:
         weight=-0.0001,
     )
 
-    action_magnitude=RewTerm(
-        func=isaac_mdp.action_l2,
-        weight=-0.01,
-    )
-
-    joint_velocity=RewTerm(
-        func=isaac_mdp.joint_vel_l2,
-        weight=-0.0001,
-        params={
-            "asset_cfg":SceneEntityCfg(
-                "robot",
-                joint_names=["joint[1-6]"],
-            )
-        },
-    )
-
     joint_velocity_limits = RewTerm(
         func=isaac_mdp.joint_vel_limits,
         weight=-0.1,
@@ -526,44 +510,28 @@ class RewardsCfg:
         },
     )
 
-    object_target_progress = RewTerm(
-        func=lift_mdp.position_command_progress, #pyright: ignore
-        weight=0.5,
-        params={
-            "asset_cfg": SceneEntityCfg("robot"),
-            "align_asset_cfg": SceneEntityCfg("object"),
-            "command_name": "object_pose",
-            "min_improvement": 0.0025,
-            "thumb_name": "left_finger_object_contact",
-            "finger_names": ["right_finger_object_contact"],
-            "contact_threshold": 0.1,
-        },
-    )
-
     object_target_hold = RewTerm(
         func=object_target_hold,
         weight=1.0,
         params={
             "std": 0.05,
             "contact_threshold": 0.1,
+            "velocity_std": 0.03,
+            "velocity_weight": 0.2,
         },
     )
 
+    # Statistics only: nonzero weight keeps RewardManager invoking the monitor.
     success = RewTerm(
-        func=GraspStageReward,# pyright: ignore
+        func=GraspStageMetrics,# pyright: ignore
         weight=1.0,
         params={
             "reach_threshold": 0.08,
             "contact_threshold": 0.01,
             "goal_threshold": 0.05,
-            "stage_bonuses": (0.5, 1.0, 3.0, 10.0),
-            "progress_gain": 2.0,
             "hold_contact_threshold": 0.1,
             "hold_time": 0.5,
             "max_object_speed": 0.03,
-            "hold_enable_threshold": 0.98,
-            "hold_disable_threshold": 0.90,
-            "initial_object_speed": 0.32,
         },
     )
 
@@ -624,18 +592,6 @@ class CurriculumCfg:
             "modify_params":{
                 "initial_value":-1.0e-4,
                 "final_value":-1e-1,
-            }
-        }
-    )
-    # 关节速度
-    joint_velocity=CurrTerm(
-        func=lift_mdp.modify_term_cfg,# pyright: ignore
-        params={
-            "address":"rewards.joint_velocity.weight",
-            "modify_fn":lift_mdp.difficulty_interpolate_float,
-            "modify_params":{
-                "initial_value":-1.0e-4,
-                "final_value":-1.0e-1,
             }
         }
     )

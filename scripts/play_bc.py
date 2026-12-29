@@ -41,7 +41,6 @@ class BCEvaluationMetrics(RecorderTerm):
         self.policy_steps = torch.zeros(n, dtype=torch.long, device=device)
         self.clipped_steps = torch.zeros_like(self.policy_steps)
         self.stage = torch.zeros(n, dtype=torch.long, device=device)
-        self.task_success = torch.zeros_like(self.finished)
         self.hold_5cm_ever = torch.zeros_like(self.finished)
         self.hold_5cm_end = torch.zeros_like(self.finished)
         self.hold_1cm_ever = torch.zeros_like(self.finished)
@@ -85,7 +84,6 @@ class BCEvaluationMetrics(RecorderTerm):
         self.first_arm_action[first_step] = arm_action[first_step]
         self.max_arm_action[active] = torch.maximum(self.max_arm_action[active], arm_action[active])
         self.stage[active] = reward.stage[active]
-        self.task_success[active] = reward.succeeded[active]
         self.hold_5cm_end[active] = reward.stable_holding[active]
         self.hold_5cm_ever |= active & reward.stable_holding
         self.hold_1cm_end[active] = hold_1cm[active]
@@ -117,7 +115,6 @@ class BCEvaluationMetrics(RecorderTerm):
             "reach_rate": self.stage >= 1,
             "touch_rate": self.stage >= 2,
             "grasp_rate": self.stage >= 3,
-            "task_success_rate": self.task_success,
             "stable_hold_5cm_ever_rate": self.hold_5cm_ever,
             "stable_hold_5cm_at_end_rate": self.hold_5cm_end,
             "stable_hold_1cm_ever_rate": self.hold_1cm_ever,
@@ -248,7 +245,6 @@ def play(env, checkpoint, args, method, info):
             active = ~metrics.finished
             takeover = takeover_expert.recover_from_state(active)
             takeover["active"] = active
-            takeover["task_success_before"] = metrics.task_success.clone()
             takeover["strict_hold_before"] = metrics.hold_1cm_ever.clone()
             takeover["goal_error_before"] = metrics.goal_error.clone()
             print(f"Expert takeover after step {step} | Active {int(active.sum())} | Preserve grasp {int(takeover['holding'].sum())} | Regrasp {int(takeover['regrasp'].sum())} | Invalid {int(takeover['invalid'].sum())}", flush=True)
@@ -307,10 +303,8 @@ def play(env, checkpoint, args, method, info):
             "retry_reason_counts": {reason.name: int(takeover_expert.recovery_reason_counts[int(reason)]) for reason in FailureReason if reason != FailureReason.NONE},
             "preserved_grasp_success": int((success & takeover["holding"]).sum()),
             "regrasp_success": int((success & takeover["regrasp"]).sum()),
-            "new_task_success": int((active & metrics.task_success & (~takeover["task_success_before"])).sum()),
             "new_strict_hold": int((active & metrics.hold_1cm_ever & (~takeover["strict_hold_before"])).sum()),
             "strict_hold_at_end": int((active & metrics.hold_1cm_end).sum()),
-            "task_success_before": int((active & takeover["task_success_before"]).sum()),
             "mean_goal_error_before_m": float(takeover["goal_error_before"][finite_before].mean()) if finite_before.any() else None,
             "final_stage_counts": {stage.name: int((active & (takeover_expert.stage == stage)).sum()) for stage in GraspStage},
             "failure_counts": {reason.name: int((failures & (takeover_expert.failure_reason == reason)).sum()) for reason in FailureReason if reason != FailureReason.NONE},
@@ -323,7 +317,7 @@ def play(env, checkpoint, args, method, info):
         print(f"Retry attempts: {result['retry_attempts']} | Retried environments: {result['retried_environments']} | Retried success: {result['retried_success']}")
         print("Recovery retry reasons:", result["retry_reason_counts"])
         print(f"Direct transport steps: {result['direct_transport_steps']} | Lift-path steps: {result['lift_transport_steps']} | Direct transport environments: {result['direct_transport_environments']}")
-        print(f"New task success: {result['new_task_success']} | New strict hold: {result['new_strict_hold']}")
+        print(f"New strict hold: {result['new_strict_hold']}")
         print("Final expert stages:", result["final_stage_counts"])
         print("Expert failure reasons:", result["failure_counts"])
     return summary
