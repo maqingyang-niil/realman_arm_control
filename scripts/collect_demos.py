@@ -73,17 +73,12 @@ def configure_env(args):
     cfg = parse_env_cfg(TASK, device=args.device, num_envs=args.num_envs)
     cfg.seed = args.seed
     cfg.episode_length_s = args.episode_length_s
-    cfg.commands.object_pose.resampling_time_range = (args.episode_length_s, args.episode_length_s)
+    # Reset resamples the goal; keep its timer beyond the episode boundary.
+    resampling_time = args.episode_length_s + 1.0
+    cfg.commands.object_pose.resampling_time_range = (resampling_time, resampling_time)
 
     # Match the validated expert test: physical gravity is fixed for every reset.
-    gravity = (0.0, 0.0, args.gravity)
-    bounds = (gravity, gravity)
-    cfg.sim.gravity = gravity
-    cfg.events.variable_gravity.params["gravity_distribution_params"] = bounds
-    if cfg.curriculum is not None and cfg.curriculum.gravity_adr is not None:
-        params = cfg.curriculum.gravity_adr.params["modify_params"]
-        params["initial_value"] = bounds
-        params["final_value"] = bounds
+    cfg.sim.gravity = (0.0, 0.0, args.gravity)
     return cfg
 
 

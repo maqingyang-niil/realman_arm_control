@@ -3,10 +3,14 @@
 TASK ?= RealmanArmControl-Reach-RM65
 DEVICE ?= cpu
 NUM_ENVS ?= 96
-ITERATIONS ?= 5000
+ITERATIONS ?= 150
+EXPERIMENT_NAME ?= rm65_reach_finetune
+INIT_CHECKPOINT ?= logs/dagger/round_02/best.pt
 TRAIN_VIZ ?= none
 PLAY_ENVS ?= 1
 PLAY_VIZ ?= newton
+PLAY_SEED ?= 123
+PLAY_STD ?= 0
 CHECKPOINT ?= latest
 CHECK_STEPS ?= 1000
 TENSORBOARD_PORT ?= 6006
@@ -26,19 +30,22 @@ ISAACLAB := uv run isaaclab
 
 help:
 	@echo "Available targets:"
-	@echo "  make train                         Train the policy"
-	@echo "  make resume                        Continue training from the latest checkpoint"
-	@echo "  make play                          Play the latest checkpoint"
+	@echo "  make train                         Fine-tune the DAgger actor with PPO"
+	@echo "  make resume                        Continue PPO fine-tuning from the latest checkpoint"
+	@echo "  make play                          Evaluate the latest fine-tuned policy"
 	@echo "  make zero                          Run the zero agent with visualization"
 	@echo "  make tensorboard                   Start TensorBoard"
 	@echo ""
 	@echo "Examples:"
-	@echo "  make train NUM_ENVS=32 ITERATIONS=2000"
+	@echo "  make train NUM_ENVS=96 ITERATIONS=150"
+	@echo "  make train INIT_CHECKPOINT=path/to/dagger/best.pt"
 	@echo "  make train DEVICE=GPU NUM_ENVS=256"
 	@echo "  make train DEVICE=cuda:1"
-	@echo "  make resume ITERATIONS=2000"
-	@echo "  make resume CHECKPOINT=path/to/model.pt ITERATIONS=2000"
+	@echo "  make resume ITERATIONS=150"
+	@echo "  make resume CHECKPOINT=path/to/model.pt ITERATIONS=150"
 	@echo "  make play CHECKPOINT=latest"
+	@echo "  make play PLAY_VIZ=none PLAY_ENVS=128"
+	@echo "  make play CHECKPOINT=logs/dagger/round_02/best.pt PLAY_STD=0.01"
 	@echo "  make tensorboard TENSORBOARD_PORT=6007"
 
 train:
@@ -49,6 +56,9 @@ train:
 		--max_iterations $(ITERATIONS) \
 		--device $(RUN_DEVICE) \
 		--viz $(TRAIN_VIZ) \
+		--experiment_name "$(EXPERIMENT_NAME)" \
+		--checkpoint "$(INIT_CHECKPOINT)" \
+		--no-resume_optimizer_state \
 		agent.device=$(RUN_DEVICE)
 
 resume:
@@ -59,20 +69,21 @@ resume:
 		--max_iterations $(ITERATIONS) \
 		--device $(RUN_DEVICE) \
 		--viz $(TRAIN_VIZ) \
+		--experiment_name "$(EXPERIMENT_NAME)" \
 		--checkpoint "$(CHECKPOINT)" \
 		--resume_optimizer_state \
 		agent.device=$(RUN_DEVICE)
 
 play:
-	$(ISAACLAB) play \
-		--rl_library rsl_rl \
-		--task $(TASK) \
+	uv run python scripts/play_bc.py \
 		--num_envs $(PLAY_ENVS) \
 		--device $(RUN_DEVICE) \
 		--viz $(PLAY_VIZ) \
-		--checkpoint $(CHECKPOINT) \
-		--real-time \
-		agent.device=$(RUN_DEVICE)
+		--checkpoint "$(CHECKPOINT)" \
+		--experiment-name "$(EXPERIMENT_NAME)" \
+		--seed $(PLAY_SEED) \
+		--action-std $(PLAY_STD) \
+		--zero-warmup $(if $(filter none,$(PLAY_VIZ)),,--real-time)
 
 zero:
 	$(ISAACLAB) zero_agent \
@@ -84,5 +95,5 @@ zero:
 
 tensorboard:
 	uv run tensorboard \
-		--logdir logs/rsl_rl/rm65_reach \
+		--logdir logs/rsl_rl/$(EXPERIMENT_NAME) \
 		--port $(TENSORBOARD_PORT)

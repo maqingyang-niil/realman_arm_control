@@ -52,7 +52,8 @@ class CommandsCfg:
     object_pose=lift_mdp.ObjectUniformPoseCommandCfg(
         asset_name="robot",
         object_name="object",
-        resampling_time_range=(12.0,12.0),
+        # Auto-reset ticks the command timer once before the next policy step.
+        resampling_time_range=(13.0,13.0),
         debug_vis=False,
         ranges=lift_mdp.ObjectUniformPoseCommandCfg.Ranges(
             # The robot is mounted on the right side of the table and faces
@@ -361,15 +362,6 @@ class EventCfg:
         }
     )
     '''
-    # 可变重力
-    variable_gravity=EventTerm(
-        func=isaac_mdp.randomize_physics_scene_gravity, #pyright: ignore
-        mode="reset",
-        params={
-            "gravity_distribution_params":((0.0,0.0,0.0),(0.0,0.0,0.0)),
-            "operation":"abs",
-        },
-    )
 
     conditional_reset=EventTerm(
         func="isaaclab_tasks.core.lift.mdp.events:conditional_reset", #pyright: ignore
@@ -648,28 +640,6 @@ class CurriculumCfg:
         }
     )
 
-    gravity_adr=CurrTerm(
-        func=lift_mdp.modify_term_cfg,# pyright: ignore
-        params={
-            "address":(
-                "events.variable_gravity."
-                "params.gravity_distribution_params"
-            ),
-            "modify_fn":lift_mdp.initial_final_interpolate_fn,# pyright: ignore
-            "modify_params":{
-                "initial_value":(
-                    (0.0, 0.0, 0.0),
-                    (0.0, 0.0, 0.0),
-                ),
-                "final_value":(
-                    (0.0,0.0,-9.81),
-                    (0.0,0.0,-9.81),
-                ),
-                "difficulty_term_str":"adr",
-            },
-        },
-    )
-
 @configclass
 class ReachEnvCfg(ManagerBasedRLEnvCfg):
     """RM65 manager-based position-reaching environment."""
@@ -706,7 +676,8 @@ class ReachEnvCfg(ManagerBasedRLEnvCfg):
     events: EventCfg=EventCfg()
     rewards: RewardsCfg=RewardsCfg()
     terminations: TerminationsCfg=TerminationsCfg()
-    curriculum: CurriculumCfg|None=CurriculumCfg()
+    # Keep the reward and success thresholds fixed during the first PPO fine-tuning run.
+    curriculum: CurriculumCfg|None=None
 
     def __post_init__(self)->None:
         """Set simulation timing and episode parameters."""

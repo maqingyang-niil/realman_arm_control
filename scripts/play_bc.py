@@ -1,4 +1,4 @@
-"""Evaluate a trained BC actor with optional warmup and expert takeover diagnostics."""
+"""Evaluate BC, DAgger and fine-tuned PPO policies with identical execution and metrics."""
 
 import argparse
 import json
@@ -16,15 +16,13 @@ from isaaclab.managers import RecorderTerm, RecorderTermCfg, RecorderManagerBase
 from isaaclab.utils import configclass
 from isaaclab.utils.math import combine_frame_transforms
 from isaaclab_tasks.core.lift import mdp as lift_mdp
+from isaaclab_rl.entrypoints.common import resolve_checkpoint_selector
 from isaaclab_rl.rsl_rl.utils import handle_deprecated_rsl_rl_cfg
 from rsl_rl.utils import resolve_class
 
 from collect_demos import configure_env, TASK
+from realman_arm_control.tasks.reach.config.rm65.agents.finetune_ppo import ARM_ACTION_LIMITS, process_policy_actions
 from realman_arm_control.tasks.reach.config.rm65.agents.rsl_rl_ppo_cfg import PPORunnerCfg
-
-
-# Normalized relative-position commands, based on the expert action envelope.
-ARM_ACTION_LIMITS = (0.45, 1.25, 1.20, 0.85, 1.30, 0.45)
 
 
 class BCEvaluationMetrics(RecorderTerm):
@@ -159,27 +157,42 @@ class EvaluationRecorderCfg(RecorderManagerBaseCfg):
     metrics: RecorderTermCfg = RecorderTermCfg(class_type=BCEvaluationMetrics)
 
 
-def resolve_checkpoint(path):
+def resolve_checkpoint(path, experiment_name):
     if path is None or path == "latest":
-        candidates = list(Path("logs/bc").glob("*/best.pt"))
-        if not candidates:
-            raise FileNotFoundError("No trained BC checkpoint found under logs/bc.")
-        return max(candidates, key=lambda p: p.stat().st_mtime)
+        return Path(resolve_checkpoint_selector(
+            str(Path("logs/rsl_rl") / experiment_name), "latest", library="rsl_rl", task=TASK,
+            checkpoint_pattern=r"model_.*\.pt", metadata={"agent": "rsl_rl_cfg_entry_point"},
+        ))
     path = Path(path)
-    return path / "best.pt" if path.is_dir() else path
+    if path.is_dir():
+        if (path / "best.pt").is_file():
+            return path / "best.pt"
+        checkpoints = [p for p in path.glob("model_*.pt") if p.stem.removeprefix("model_").isdigit()]
+        if checkpoints:
+            return max(checkpoints, key=lambda p: int(p.stem.removeprefix("model_")))
+        raise FileNotFoundError(f"No checkpoint found in {path}.")
+    return path
+
+
+def checkpoint_info(checkpoint):
+    info = checkpoint.get("infos") or {}
+    if info.get("training_method") == "bc" and "actor_state_dict" in checkpoint:
+        return ("DAgger" if info.get("imitation_method") == "dagger" else "BC"), info
+    if {"finetune_updates", "finetune_metadata", "actor_state_dict"} <= checkpoint.keys():
+        return "PPO", checkpoint["finetune_metadata"]
+    raise ValueError("Expected a BC, DAgger or FineTunePPO checkpoint.")
 
 
 @torch.inference_mode()
-def play(env, checkpoint, args):
+def play(env, checkpoint, args, method, info):
     obs, _ = env.reset()
     base = env.unwrapped
     metrics = base.bc_evaluation_metrics
     cfg = handle_deprecated_rsl_rl_cfg(PPORunnerCfg(), version("rsl-rl-lib"))
     groups = cfg.obs_groups["actor"]
-    info = checkpoint["infos"]
     dims = {name: obs[name].shape[-1] for name in groups}
     if groups != info["obs_groups"] or dims != info["obs_group_dims"] or base.action_manager.total_action_dim != info["action_dim"]:
-        raise RuntimeError("BC checkpoint observation/action layout does not match the evaluation environment.")
+        raise RuntimeError(f"{method} checkpoint observation/action layout does not match the evaluation environment.")
 
     def actor_obs(raw):
         return TensorDict({name: raw[name] for name in groups}, batch_size=[base.num_envs])
@@ -188,9 +201,16 @@ def play(env, checkpoint, args):
     actor = actor_cls(actor_obs(obs), cfg.obs_groups, "actor", info["action_dim"], **actor_cfg).to(base.device)
     actor.load_state_dict(checkpoint["actor_state_dict"], strict=True)
     actor.eval()
+    stochastic = args.action_std > 0.0
+    if stochastic:
+        # Override the checkpoint's standard deviation only for a noise experiment.
+        actor.distribution.std_param.fill_(args.action_std)
+        torch.manual_seed(args.seed)
+    policy_mode = "stochastic" if stochastic else "deterministic"
+    print(f"{method} policy mode: {policy_mode} | Action std: {args.action_std:g}")
     limits = None if args.no_action_clip else torch.tensor(args.arm_action_limits, device=base.device)
-    print("BC arm action limits:", "disabled" if limits is None else list(args.arm_action_limits))
-    print("BC gripper binarization:", not args.no_gripper_binarization)
+    print("Arm action limits:", "disabled" if limits is None else list(args.arm_action_limits))
+    print("Gripper binarization:", not args.no_gripper_binarization)
     if hasattr(base.sim.physics_manager, "get_model"):
         import warp as wp
 
@@ -202,16 +222,17 @@ def play(env, checkpoint, args):
                 raise RuntimeError("Fixed evaluation gravity was not applied.")
             print("Verified gravity:", actual.unique(dim=0).tolist())
 
-    print(f"BC epoch {checkpoint['bc_epoch']} | Evaluating {base.num_envs} episodes | seed {args.seed}")
+    progress = f"{checkpoint['finetune_updates']} PPO updates" if method == "PPO" else f"{method} epoch {checkpoint['bc_epoch']}"
+    print(f"{progress} | Evaluating {base.num_envs} episodes | seed {args.seed}")
     warmup_expert = None
     if args.demo_warmup:
         from expert_grasp import ExpertGraspController
         warmup_expert = ExpertGraspController(env, gravity_compensation=args.gravity != 0.0)
-        print("Diagnostic mode: one expert gravity-compensation warmup step, then deterministic Actor.")
+        print(f"Diagnostic mode: one expert gravity-compensation warmup step, then {policy_mode} Actor.")
     elif args.zero_warmup:
-        print("Diagnostic mode: one zero-increment arm action with open gripper, then deterministic Actor (no expert gravity compensation).")
+        print(f"Diagnostic mode: one zero-increment arm action with open gripper, then {policy_mode} Actor (no expert gravity compensation).")
     else:
-        print("Starting with a deterministic Actor, no warmup actions or exploration noise.")
+        print(f"Starting with a {policy_mode} Actor, no warmup actions.")
     takeover_expert = None
     takeover = None
     takeover_step = args.expert_takeover_step
@@ -239,17 +260,13 @@ def play(env, checkpoint, args):
         elif takeover_expert is not None:
             action = takeover_expert.act()
         else:
-            action = actor(actor_obs(obs), stochastic_output=False)
+            action = actor(actor_obs(obs), stochastic_output=stochastic)
         if not torch.isfinite(action).all():
-            raise RuntimeError(f"Nonfinite BC action at step {step + 1}.")
+            raise RuntimeError(f"Nonfinite {method} action at step {step + 1}.")
         # Post-process Actor commands only; expert controllers enforce their own limits.
         if not is_warmup and takeover_expert is None:
             metrics.record_policy_action(action, limits)
-            if limits is not None:
-                action[:, :6] = action[:, :6].clamp(-limits, limits)
-            if not args.no_gripper_binarization:
-                # Match the existing zero-threshold binary actuator and expert action history.
-                action[:, 6] = torch.where(action[:, 6] > 0.0, 1.0, -1.0)
+            action = process_policy_actions(action, limits, binarize_gripper=not args.no_gripper_binarization)
         obs, _, terminated, truncated, _ = env.step(action)
         if takeover_expert is not None:
             takeover_expert.update(terminated, truncated)
@@ -315,10 +332,12 @@ def play(env, checkpoint, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", default="latest")
+    parser.add_argument("--experiment-name", default=PPORunnerCfg().experiment_name, help="PPO experiment used to resolve latest.")
     parser.add_argument("--num_envs", type=int, default=16)
     parser.add_argument("--seed", type=int, default=123, help="Different from the expert dataset seed.")
-    parser.add_argument("--gravity", type=float, default=None, help="Defaults to the BC dataset gravity.")
-    parser.add_argument("--episode-length-s", type=float, default=12.0)
+    parser.add_argument("--gravity", type=float, default=None, help="Defaults to the checkpoint's gravity.")
+    parser.add_argument("--episode-length-s", type=float, default=None, help="Defaults to the checkpoint duration or 12 seconds.")
+    parser.add_argument("--action-std", type=float, default=0.0, help="Gaussian action standard deviation; 0 evaluates the deterministic policy.")
     parser.add_argument("--real-time", action="store_true")
     parser.add_argument("--arm-action-limits", type=float, nargs=6, default=ARM_ACTION_LIMITS, metavar="LIMIT", help="Symmetric limits on the six normalized BC arm actions.")
     parser.add_argument("--no-action-clip", action="store_true", help="Disable arm action clipping for comparison with the original BC policy.")
@@ -333,22 +352,28 @@ def main():
     parser.add_argument("--output", type=Path, default=None, help="Evaluation JSON output path.")
     add_launcher_args(parser)
     args = parser.parse_args()
+    path = resolve_checkpoint(args.checkpoint, args.experiment_name)
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    method, info = checkpoint_info(checkpoint)
+    if args.episode_length_s is None:
+        args.episode_length_s = float(info.get("episode_length_s", 12.0))
+    if method == "PPO" and not args.demo_warmup:
+        args.zero_warmup = True
     if args.num_envs < 1 or not math.isfinite(args.episode_length_s) or args.episode_length_s <= 0:
         parser.error("Positive environment count and finite episode duration required.")
+    std_min, std_max = PPORunnerCfg().actor.distribution_cfg.std_range
+    if not math.isfinite(args.action_std) or (args.action_std != 0.0 and not std_min <= args.action_std <= std_max):
+        parser.error(f"--action-std must be 0 (deterministic) or in the configured PPO std range [{std_min}, {std_max}].")
     if args.expert_takeover_step is not None and args.expert_takeover_step < 1 + int(args.demo_warmup or args.zero_warmup):
-        parser.error("Expert takeover requires at least one preceding BC policy action.")
+        parser.error("Expert takeover requires at least one preceding policy action.")
     if args.expert_type == "reactive" and args.expert_takeover_step is None:
         parser.error("--expert-type reactive requires --expert-takeover-step.")
     if args.expert_max_retries < 0:
         parser.error("Expert max retries must be nonnegative.")
     if any(not math.isfinite(limit) or limit <= 0 for limit in args.arm_action_limits):
         parser.error("All six arm action limits must be positive and finite.")
-    path = resolve_checkpoint(args.checkpoint)
-    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-    if checkpoint.get("infos", {}).get("training_method") != "bc":
-        parser.error("Expected a BC actor checkpoint.")
     if args.gravity is None:
-        args.gravity = float(checkpoint["infos"]["gravity"])
+        args.gravity = float(info["gravity"])
     if not math.isfinite(args.gravity) or args.gravity > 0:
         parser.error("Gravity must be finite and non-positive.")
     cfg = configure_env(args)
@@ -356,13 +381,19 @@ def main():
     with launch_simulation(cfg, args):
         env = gym.make(TASK, cfg=cfg)
         try:
-            summary = play(env, checkpoint, args)
+            summary = play(env, checkpoint, args, method, info)
         finally:
             env.close()
 
-    summary.update(checkpoint=str(path.resolve()), bc_epoch=checkpoint["bc_epoch"], seed=args.seed, gravity=args.gravity, episode_length_s=args.episode_length_s, demo_warmup=args.demo_warmup, zero_warmup=args.zero_warmup, warmup_mode="gravity" if args.demo_warmup else "zero" if args.zero_warmup else "none", arm_action_limits=None if args.no_action_clip else list(args.arm_action_limits), gripper_binarization=not args.no_gripper_binarization)
+    summary.update(checkpoint=str(path.resolve()), training_method=method.lower(), seed=args.seed, gravity=args.gravity, episode_length_s=args.episode_length_s, demo_warmup=args.demo_warmup, zero_warmup=args.zero_warmup, warmup_mode="gravity" if args.demo_warmup else "zero" if args.zero_warmup else "none", arm_action_limits=None if args.no_action_clip else list(args.arm_action_limits), gripper_binarization=not args.no_gripper_binarization)
+    if method == "PPO":
+        summary.update(ppo_iteration=checkpoint["iter"], finetune_updates=checkpoint["finetune_updates"])
+    else:
+        summary["bc_epoch"] = checkpoint["bc_epoch"]
+    summary.update(policy_mode="stochastic" if args.action_std > 0.0 else "deterministic", action_std=args.action_std)
     total = summary["completed_episodes"]
-    print("\n--- BC + expert takeover evaluation ---" if args.expert_takeover_step is not None else "\n--- BC closed-loop evaluation ---")
+    print(f"\n--- {method} + expert takeover evaluation ---" if args.expert_takeover_step is not None else f"\n--- {method} closed-loop evaluation ---")
+    print(f"Policy mode: {summary['policy_mode']} | Action std: {summary['action_std']:g}")
     for name, rate in summary["rates"].items():
         if rate is not None:
             print(f"{name:30s}: {summary['counts'][name]}/{total} ({rate:.2%})")
@@ -370,7 +401,7 @@ def main():
     print("Mean strict success time [s]:", summary["mean_strict_success_time_s"])
     print("Maximum first-step arm action:", summary["max_first_arm_action"])
     print("Maximum arm action:", summary["max_arm_action"])
-    print("Maximum raw BC arm action:", summary["max_raw_arm_action"])
+    print("Maximum raw arm action:", summary["max_raw_arm_action"])
     print("Clipped policy step rate:", summary["clipped_policy_step_rate"])
     output = args.output or Path("logs/bc_eval") / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.json"
     output.parent.mkdir(parents=True, exist_ok=True)

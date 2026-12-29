@@ -623,19 +623,13 @@ def main():
         parser.error("--episode-length-s must be positive and finite.")
     env_cfg.episode_length_s = args_cli.episode_length_s
     # Keep one goal throughout the extended expert episode.
-    env_cfg.commands.object_pose.resampling_time_range = (args_cli.episode_length_s, args_cli.episode_length_s)# pyright:ignore
+    resampling_time = args_cli.episode_length_s + 1.0
+    env_cfg.commands.object_pose.resampling_time_range = (resampling_time, resampling_time)# pyright:ignore
     if args_cli.gravity is not None:
         if not math.isfinite(args_cli.gravity) or args_cli.gravity > 0.0:
             parser.error("--gravity must be a finite non-positive Z acceleration.")
         gravity = (0.0, 0.0, args_cli.gravity)
-        gravity_bounds = (gravity, gravity)
         env_cfg.sim.gravity = gravity
-        env_cfg.events.variable_gravity.params["gravity_distribution_params"] = gravity_bounds# pyright:ignore
-        # Both curriculum endpoints must match the override, even when ADR changes after a reset.
-        if env_cfg.curriculum is not None and env_cfg.curriculum.gravity_adr is not None:# pyright:ignore
-            modify_params = env_cfg.curriculum.gravity_adr.params["modify_params"]# pyright:ignore
-            modify_params["initial_value"] = gravity_bounds
-            modify_params["final_value"] = gravity_bounds
         print(f"Expert fixed gravity [m/s^2]: {gravity}")
     if args_cli.inspect:
         env_cfg.scene.grasp_frame.debug_vis = True# pyright:ignore

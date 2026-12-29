@@ -15,8 +15,8 @@ from rsl_rl.utils import resolve_class
 
 from collect_demos import DemoWriter, TASK, actor_observation, configure_env
 from expert_grasp import GraspStage
-from play_bc import ARM_ACTION_LIMITS
 from reactive_expert import ReactiveExpertController
+from realman_arm_control.tasks.reach.config.rm65.agents.finetune_ppo import ARM_ACTION_LIMITS, process_policy_actions
 from realman_arm_control.tasks.reach.config.rm65.agents.rsl_rl_ppo_cfg import PPORunnerCfg
 
 
@@ -101,8 +101,7 @@ def collect(env, checkpoint, args):
             actor_input = TensorDict({name: torch.where(finite_obs[:, None], obs[name], 0.0) for name in groups}, batch_size=[n])
             student_action = actor(actor_input, stochastic_output=False)
             finite_student = finite_obs & torch.isfinite(student_action).all(dim=-1)
-            student_action[:, :6] = student_action[:, :6].clamp(-limits, limits)
-            student_action[:, 6] = torch.where(student_action[:, 6] > 0.0, 1.0, -1.0)
+            student_action = process_policy_actions(student_action, limits)
             student_action = torch.where(finite_student[:, None], student_action, zero_action)
 
             # Warmup rows are inactive in the expert until their first physics step has completed.
