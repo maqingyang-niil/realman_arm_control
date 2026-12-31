@@ -14,7 +14,7 @@ class PPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 32
     max_iterations = 150
     save_interval = 10
-    experiment_name = "rm65_reach_finetune"
+    experiment_name = "eco65_reach_finetune"
     init_at_random_ep_len = False
     obs_groups = {
         "actor": ["policy", "proprio", "perception"],

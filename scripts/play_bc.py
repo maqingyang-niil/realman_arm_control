@@ -180,11 +180,43 @@ def checkpoint_info(checkpoint):
     raise ValueError("Expected a BC, DAgger or FineTunePPO checkpoint.")
 
 
+def play_loop(env, obs, actor, actor_obs, args, info, limits):
+    """Replay single-environment episodes in the same viewer until it closes."""
+    base = env.unwrapped
+    if not base.sim.has_active_visualizers():
+        raise RuntimeError("--loop requires an active visualizer; use --viz newton.")
+    completed = 0
+    first_step = True
+    print("Continuous playback: close the viewer or press Ctrl+C to stop.", flush=True)
+    try:
+        while base.sim.is_running():
+            start = time.perf_counter()
+            if first_step:
+                print(f"Episode {completed + 1}", flush=True)
+            if first_step and args.zero_warmup:
+                action = torch.zeros((base.num_envs, info["action_dim"]), device=base.device)
+                action[:, 6] = 1.0
+            else:
+                action = actor(actor_obs(obs), stochastic_output=args.action_std > 0.0)
+                if not torch.isfinite(action).all():
+                    raise RuntimeError("Nonfinite policy action during continuous playback.")
+                action = process_policy_actions(action, limits, binarize_gripper=not args.no_gripper_binarization)
+            obs, _, terminated, truncated, _ = env.step(action)
+            # IsaacLab autoresets on termination/time-out; obs already belongs to the next episode.
+            first_step = bool((terminated | truncated).item())
+            if first_step:
+                completed += 1
+            if args.real_time:
+                time.sleep(max(0.0, base.step_dt - (time.perf_counter() - start)))
+    except KeyboardInterrupt:
+        pass
+    print(f"Continuous playback stopped: {completed} completed episodes.", flush=True)
+
+
 @torch.inference_mode()
 def play(env, checkpoint, args, method, info):
     obs, _ = env.reset()
     base = env.unwrapped
-    metrics = base.bc_evaluation_metrics
     cfg = handle_deprecated_rsl_rl_cfg(PPORunnerCfg(), version("rsl-rl-lib"))
     groups = cfg.obs_groups["actor"]
     dims = {name: obs[name].shape[-1] for name in groups}
@@ -220,6 +252,11 @@ def play(env, checkpoint, args, method, info):
             print("Verified gravity:", actual.unique(dim=0).tolist())
 
     progress = f"{checkpoint['finetune_updates']} PPO updates" if method == "PPO" else f"{method} epoch {checkpoint['bc_epoch']}"
+    if args.loop:
+        print(f"{progress} | Continuous playback | seed {args.seed}")
+        play_loop(env, obs, actor, actor_obs, args, info, limits)
+        return None
+    metrics = base.bc_evaluation_metrics
     print(f"{progress} | Evaluating {base.num_envs} episodes | seed {args.seed}")
     warmup_expert = None
     if args.demo_warmup:
@@ -330,9 +367,10 @@ def main():
     parser.add_argument("--num_envs", type=int, default=16)
     parser.add_argument("--seed", type=int, default=123, help="Different from the expert dataset seed.")
     parser.add_argument("--gravity", type=float, default=None, help="Defaults to the checkpoint's gravity.")
-    parser.add_argument("--episode-length-s", type=float, default=None, help="Defaults to the checkpoint duration or 12 seconds.")
+    parser.add_argument("--episode-length-s", type=float, default=None, help="Defaults to the checkpoint duration or 13 seconds.")
     parser.add_argument("--action-std", type=float, default=0.0, help="Gaussian action standard deviation; 0 evaluates the deterministic policy.")
     parser.add_argument("--real-time", action="store_true")
+    parser.add_argument("--loop", action="store_true", help="Replay episodes continuously in one visualization window until closed (single environment).")
     parser.add_argument("--arm-action-limits", type=float, nargs=6, default=ARM_ACTION_LIMITS, metavar="LIMIT", help="Symmetric limits on the six normalized BC arm actions.")
     parser.add_argument("--no-action-clip", action="store_true", help="Disable arm action clipping for comparison with the original BC policy.")
     parser.add_argument("--no-gripper-binarization", action="store_true", help="Pass raw continuous gripper commands for comparison.")
@@ -350,11 +388,13 @@ def main():
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     method, info = checkpoint_info(checkpoint)
     if args.episode_length_s is None:
-        args.episode_length_s = float(info.get("episode_length_s", 12.0))
+        args.episode_length_s = float(info.get("episode_length_s", 13.0))
     if method == "PPO" and not args.demo_warmup:
         args.zero_warmup = True
     if args.num_envs < 1 or not math.isfinite(args.episode_length_s) or args.episode_length_s <= 0:
         parser.error("Positive environment count and finite episode duration required.")
+    if args.loop and (args.num_envs != 1 or args.demo_warmup or args.expert_takeover_step is not None or args.output is not None):
+        parser.error("--loop requires one environment and is incompatible with expert diagnostics or evaluation JSON output.")
     std_min, std_max = PPORunnerCfg().actor.distribution_cfg.std_range
     if not math.isfinite(args.action_std) or (args.action_std != 0.0 and not std_min <= args.action_std <= std_max):
         parser.error(f"--action-std must be 0 (deterministic) or in the configured PPO std range [{std_min}, {std_max}].")
@@ -371,13 +411,17 @@ def main():
     if not math.isfinite(args.gravity) or args.gravity > 0:
         parser.error("Gravity must be finite and non-positive.")
     cfg = configure_env(args)
-    cfg.recorders = EvaluationRecorderCfg()
+    if not args.loop:
+        cfg.recorders = EvaluationRecorderCfg()
     with launch_simulation(cfg, args):
         env = gym.make(TASK, cfg=cfg)
         try:
             summary = play(env, checkpoint, args, method, info)
         finally:
             env.close()
+
+    if args.loop:
+        return
 
     summary.update(checkpoint=str(path.resolve()), training_method=method.lower(), seed=args.seed, gravity=args.gravity, episode_length_s=args.episode_length_s, demo_warmup=args.demo_warmup, zero_warmup=args.zero_warmup, warmup_mode="gravity" if args.demo_warmup else "zero" if args.zero_warmup else "none", arm_action_limits=None if args.no_action_clip else list(args.arm_action_limits), gripper_binarization=not args.no_gripper_binarization)
     if method == "PPO":

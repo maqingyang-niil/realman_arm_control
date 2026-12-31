@@ -18,9 +18,9 @@ def test_task_registrations():
             "env_cfg_entry_point": "realman_arm_control.tasks.reach.config.rm65.env_cfg:ReachEnvCfg",
             "default_agent": "rsl_rl",
         },
-        "RealmanArmControl-Lift-RM65": {
+        "RealmanArmControl-Reach-ECO65": {
             "entry_point": "isaaclab.envs:ManagerBasedRLEnv",
-            "env_cfg_entry_point": "realman_arm_control.tasks.lift.config.rm65.env_cfg:RM65LiftEnvCfg",
+            "env_cfg_entry_point": "realman_arm_control.tasks.reach.config.rm65.env_cfg:ReachEnvCfg",
             "default_agent": "rsl_rl",
         },
     }

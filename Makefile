@@ -1,16 +1,17 @@
 .DEFAULT_GOAL := help
 
-TASK ?= RealmanArmControl-Reach-RM65
+TASK ?= RealmanArmControl-Reach-ECO65
 DEVICE ?= cpu
 NUM_ENVS ?= 96
 ITERATIONS ?= 150
-EXPERIMENT_NAME ?= rm65_reach_finetune
-INIT_CHECKPOINT ?= logs/dagger/round_02/best.pt
+EXPERIMENT_NAME ?= eco65_reach_finetune
+INIT_CHECKPOINT ?= logs/dagger/eco65/round_02/best.pt
 TRAIN_VIZ ?= none
 PLAY_ENVS ?= 1
 PLAY_VIZ ?= newton
 PLAY_SEED ?= 123
 PLAY_STD ?= 0
+PLAY_LOOP ?= 0
 CHECKPOINT ?= latest
 CHECK_STEPS ?= 1000
 TENSORBOARD_PORT ?= 6006
@@ -44,11 +45,13 @@ help:
 	@echo "  make resume ITERATIONS=150"
 	@echo "  make resume CHECKPOINT=path/to/model.pt ITERATIONS=150"
 	@echo "  make play CHECKPOINT=latest"
+	@echo "  make play PLAY_LOOP=1              Replay episodes until the viewer closes"
 	@echo "  make play PLAY_VIZ=none PLAY_ENVS=128"
 	@echo "  make play CHECKPOINT=logs/dagger/round_02/best.pt PLAY_STD=0.01"
 	@echo "  make tensorboard TENSORBOARD_PORT=6007"
 
 train:
+	@test -f "$(INIT_CHECKPOINT)" || { echo "ECO65 initialization checkpoint not found: $(INIT_CHECKPOINT). Train ECO65 BC/DAgger first or set INIT_CHECKPOINT explicitly."; exit 1; }
 	$(ISAACLAB) train \
 		--rl_library rsl_rl \
 		--task $(TASK) \
@@ -83,7 +86,7 @@ play:
 		--experiment-name "$(EXPERIMENT_NAME)" \
 		--seed $(PLAY_SEED) \
 		--action-std $(PLAY_STD) \
-		--zero-warmup $(if $(filter none,$(PLAY_VIZ)),,--real-time)
+		--zero-warmup $(if $(filter none,$(PLAY_VIZ)),,--real-time) $(if $(filter 1,$(PLAY_LOOP)),--loop)
 
 zero:
 	$(ISAACLAB) zero_agent \

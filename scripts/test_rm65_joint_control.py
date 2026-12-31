@@ -1,10 +1,10 @@
-"""Test joint-position control for the RealMan RM65-BI arm."""
+"""Test joint-position control for the RealMan ECO65-BI arm."""
 
 import argparse
 
 from isaaclab.app import add_launcher_args, launch_simulation
 
-parser = argparse.ArgumentParser(description="Test RM65 joint-position control.")
+parser = argparse.ArgumentParser(description="Test ECO65 joint-position control.")
 add_launcher_args(parser)
 args_cli = parser.parse_args()
 
@@ -17,11 +17,11 @@ from isaaclab.sim import SimulationContext
 from isaaclab.utils import instantiate, replace
 from isaaclab_newton.physics import FeatherstoneSolverCfg, NewtonCfg
 
-from realman_arm_control.assets import RM65_CFG
+from realman_arm_control.assets import ECO65_CFG
 
 
-class RM65SceneCfg(InteractiveSceneCfg):
-    """Scene containing one RM65 arm."""
+class ECO65SceneCfg(InteractiveSceneCfg):
+    """Scene containing one ECO65 arm."""
 
     light = AssetBaseCfg(
         prim_path="/World/Light",
@@ -31,7 +31,7 @@ class RM65SceneCfg(InteractiveSceneCfg):
         ),
     )
     robot = replace(
-        RM65_CFG,
+        ECO65_CFG,
         prim_path="{ENV_REGEX_NS}/Robot",
     )
 
@@ -63,7 +63,7 @@ def main() -> None:
 
     with launch_simulation(sim_cfg, args_cli):
         sim = SimulationContext(sim_cfg)
-        scene = instantiate(RM65SceneCfg(num_envs=1, env_spacing=2.0))
+        scene = instantiate(ECO65SceneCfg(num_envs=1, env_spacing=2.0))
         sim.reset()
 
         robot = scene["robot"]
@@ -90,7 +90,7 @@ def main() -> None:
             scene.update(sim.get_physics_dt())
 
             if not torch.isfinite(robot.data.joint_pos.torch).all():
-                raise RuntimeError(f"RM65 produced NaN or infinity at trajectory step {step + 1}.")
+                raise RuntimeError(f"ECO65 produced NaN or infinity at trajectory step {step + 1}.")
 
         # Hold the final target for one second so the PD controller can settle.
         step_scene(sim, scene, goal_position, steps=240)
@@ -99,9 +99,9 @@ def main() -> None:
         position_error = (final_position - goal_position).abs()
 
         if not torch.isfinite(final_position).all():
-            raise RuntimeError("RM65 final joint positions contain NaN or infinity.")
+            raise RuntimeError("ECO65 final joint positions contain NaN or infinity.")
 
-        print("\n========== RM65 Joint Control Check ==========")
+        print("\n========== ECO65 Joint Control Check ==========")
         print(f"Joint names: {robot.joint_names}")
         for index, joint_name in enumerate(robot.joint_names):
             target = goal_position[0, index].item()
@@ -113,9 +113,9 @@ def main() -> None:
         print(f"Maximum position error: {max_error:.6f} rad")
 
         if max_error > 0.02:
-            raise RuntimeError(f"RM65 maximum joint error is too large: {max_error:.6f} rad")
+            raise RuntimeError(f"ECO65 maximum joint error is too large: {max_error:.6f} rad")
 
-        print("[SUCCESS] RM65 joint-position control completed.")
+        print("[SUCCESS] ECO65 joint-position control completed.")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Collect successful RM65 expert demonstrations for behavior cloning."""
+"""Collect successful ECO65 expert demonstrations for behavior cloning."""
 
 import argparse
 import json
@@ -14,7 +14,7 @@ from isaaclab_tasks.utils import parse_env_cfg
 from expert_grasp import ExpertGraspController, FailureReason, GraspStage
 from realman_arm_control.tasks.reach.config.rm65.agents.rsl_rl_ppo_cfg import PPORunnerCfg
 
-TASK = "RealmanArmControl-Reach-RM65"
+TASK = "RealmanArmControl-Reach-ECO65"
 
 
 def actor_observation(obs, groups):
@@ -93,7 +93,7 @@ def collect(env, args):
     obs_dim = actor_observation(obs, groups).shape[-1]
     action_dim = base.action_manager.total_action_dim
     if action_dim != 7 or any(obs[name].ndim != 2 for name in groups):
-        raise RuntimeError("Unexpected observation or action layout for the RM65 expert.")
+        raise RuntimeError("Unexpected observation or action layout for the ECO65 expert.")
 
     # Verify actual gravity in Newton, not just the requested configuration.
     if hasattr(base.sim.physics_manager, "get_model"):
@@ -218,7 +218,7 @@ def main():
     parser.add_argument("--num_envs", type=int, default=64)
     parser.add_argument("--num-demos", type=int, default=2048)
     parser.add_argument("--shard-size", type=int, default=64)
-    parser.add_argument("--episode-length-s", type=float, default=12.0)
+    parser.add_argument("--episode-length-s", type=float, default=13.0)
     parser.add_argument("--gravity", type=float, default=-9.81)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--max-steps", type=int, default=None, help="Maximum vectorized environment steps.")

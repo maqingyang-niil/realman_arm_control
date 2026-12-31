@@ -6,7 +6,7 @@
 *.py[cod]
 build/
 dist/
-
+experiments/
 logs/
 outputs/
 videos/

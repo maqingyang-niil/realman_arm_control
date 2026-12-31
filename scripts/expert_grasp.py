@@ -603,9 +603,9 @@ def run_state_machine(env, expert, real_time):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="RM65 Expert Grasping")
+    parser = argparse.ArgumentParser(description="ECO65 Expert Grasping")
     parser.add_argument("--num_envs", type=int, default=1)
-    parser.add_argument("--episode-length-s", type=float, default=25.0, help="Episode length for this expert test only.")
+    parser.add_argument("--episode-length-s", type=float, default=13.0, help="Episode length for this expert test only.")
     parser.add_argument("--gravity", type=float, default=None, help="Fixed world Z gravity [m/s^2] for this expert test; omit to use the original curriculum.")
     parser.add_argument("--no-gravity-compensation", action="store_true", help="Disable the expert gravity feedforward for comparison.")
     parser.add_argument("--legacy", action="store_true", help="Run the original synchronized stage-by-stage test.")
@@ -615,7 +615,7 @@ def main():
     args_cli = parser.parse_args()
 
     env_cfg = parse_env_cfg(
-        "RealmanArmControl-Reach-RM65",
+        "RealmanArmControl-Reach-ECO65",
         device=args_cli.device,
         num_envs=args_cli.num_envs,
     )
@@ -635,7 +635,7 @@ def main():
         env_cfg.scene.grasp_frame.debug_vis = True# pyright:ignore
 
     with launch_simulation(env_cfg, args_cli):
-        env = gym.make("RealmanArmControl-Reach-RM65", cfg=env_cfg)
+        env = gym.make("RealmanArmControl-Reach-ECO65", cfg=env_cfg)
         try:
             env.reset()
             expert = ExpertGraspController(env, gravity_compensation=not args_cli.no_gravity_compensation and args_cli.gravity != 0.0)

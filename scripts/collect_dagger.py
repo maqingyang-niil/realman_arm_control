@@ -200,7 +200,7 @@ def main():
     parser.add_argument("--round", type=int, default=1)
     parser.add_argument("--seed", type=int, default=43)
     parser.add_argument("--shard-size", type=int, default=64)
-    parser.add_argument("--episode-length-s", type=float, default=12.0)
+    parser.add_argument("--episode-length-s", type=float, default=13.0)
     parser.add_argument("--gravity", type=float, default=None, help="Defaults to the student BC dataset gravity.")
     parser.add_argument("--expert-max-retries", type=int, default=3)
     parser.add_argument("--arm-action-limits", type=float, nargs=6, default=ARM_ACTION_LIMITS)

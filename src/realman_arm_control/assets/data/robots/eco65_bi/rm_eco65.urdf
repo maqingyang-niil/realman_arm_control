@@ -1,0 +1,392 @@
+<?xml version="1.0" encoding="utf-8"?>
+<robot
+  name="rm_eco65_description">
+  <link
+    name="baselink">
+    <inertial>
+      <origin
+        xyz="0.003036 -0.000732 0.035587"
+        rpy="0 0 0" />
+      <mass
+        value="1.065" />
+      <inertia
+        ixx="0.00148661635883905"
+        ixy="1.74446437994723e-05"
+        ixz="-0.000119426121372032"
+        iyy="0.00155827765171504"
+        iyz="2.18198548812665e-05"
+        izz="0.00132904974934037" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://rm_description/meshes/rm_eco65_arm/baselink.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 0.9451 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://rm_description/meshes/rm_eco65_arm/baselink.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link
+    name="Link1">
+    <inertial>
+      <origin
+        xyz="-0.011054685 2.7361459e-05 -0.03347252"
+        rpy="0 0 0" />
+      <mass
+        value="1.508" />
+      <inertia
+        ixx="0.00195907864227826"
+        ixy="-2.33409300526588e-05"
+        ixz="0.000532505451658686"
+        iyy="0.00310201016646549"
+        iyz="9.13659687522383e-06"
+        izz="0.00242599157459113" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://rm_description/meshes/rm_eco65_arm/Link1.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 0.9451 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://rm_description/meshes/rm_eco65_arm/Link1.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="joint1"
+    type="revolute">
+    <origin
+      xyz="0 0 0.1625"
+      rpy="0 0 0" />
+    <parent
+      link="baselink" />
+    <child
+      link="Link1" />
+    <axis
+      xyz="0 0 1" />
+    <limit
+      lower="-3.106686"
+      upper="3.106686"
+      effort="60"
+      velocity="3.141593" />
+  </joint>
+  <link
+    name="Link2">
+    <inertial>
+      <origin
+        xyz="-1.1827560982036e-05 0.0581820316859641 0.0523635875292498"
+        rpy="0 0 0" />
+      <mass
+        value="2.023" />
+      <inertia
+        ixx="0.0173169042452735"
+        ixy="-6.20980954759583e-06"
+        ixz="2.9605777817541e-06"
+        iyy="0.00227488618461387"
+        iyz="-0.00144162869600812"
+        izz="0.0172276893596624" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="3.14158898038469 7.34641020661009e-06 1.5707963267814" />
+      <geometry>
+        <mesh
+          filename="package://rm_description/meshes/rm_eco65_arm/Link2.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 0.9451 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="3.14158898038469 7.34641020661009e-06 1.5707963267814" />
+      <geometry>
+        <mesh
+          filename="package://rm_description/meshes/rm_eco65_arm/Link2.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="joint2"
+    type="revolute">
+    <origin
+      xyz="-0.086 0 0"
+      rpy="1.5708 0 0" />
+    <parent
+      link="Link1" />
+    <child
+      link="Link2" />
+    <axis
+      xyz="3.67320510324953e-06 -7.3464102065635e-06 -0.999999999966269" />
+    <limit
+      lower="-3.106686"
+      upper="2.356194"
+      effort="60"
+      velocity="3.141593" />
+  </joint>
+  <link
+    name="Link3">
+    <inertial>
+      <origin
+        xyz="0.0927608650369262 -9.35058669887521e-05 0.00181173169117229"
+        rpy="0 0 0" />
+      <mass
+        value="1.886" />
+      <inertia
+        ixx="0.00191670349508104"
+        ixy="-3.36487739997376e-06"
+        ixz="-0.00169442587522344"
+        iyy="0.0224852119143901"
+        iyz="4.49382928351591e-06"
+        izz="0.021894864506801" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="-1.10196153102445e-05 -7.34638322152925e-06 3.67327256545311e-06" />
+      <geometry>
+        <mesh
+          filename="package://rm_description/meshes/rm_eco65_arm/Link3.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 0.9451 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="-1.10196153102445e-05 -7.34638322152925e-06 3.67327256545311e-06" />
+      <geometry>
+        <mesh
+          filename="package://rm_description/meshes/rm_eco65_arm/Link3.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="joint3"
+    type="revolute">
+    <origin
+      xyz="3.50802442650178e-12 0.259999999992984 -1.9100666536913e-06"
+      rpy="-3.14158530717959 0 1.5708" />
+    <parent
+      link="Link2" />
+    <child
+      link="Link3" />
+    <axis
+      xyz="-7.34642369894967e-06 1.101958832465e-05 0.999999999912299" />
+    <limit
+      lower="-2.792527"
+      upper="2.530727"
+      effort="30"
+      velocity="3.926991" />
+  </joint>
+  <link
+    name="Link4">
+    <inertial>
+      <origin
+        xyz="-4.01148883191065e-05 -0.0349601672193299 0.00380178317316994"
+        rpy="0 0 0" />
+      <mass
+        value="0.57" />
+      <inertia
+        ixx="0.000497544523768557"
+        ixy="5.35628792628211e-07"
+        ixz="6.17145351680495e-07"
+        iyy="0.000316687849943615"
+        iyz="-7.57540021124284e-05"
+        izz="0.000466520789951511" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="-7.3463427445208e-06 1.10196422946629e-05 3.67319161125999e-06" />
+      <geometry>
+        <mesh
+          filename="package://rm_description/meshes/rm_eco65_arm/Link4.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 0.9451 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="-7.3463427445208e-06 1.10196422946629e-05 3.67319161125999e-06" />
+      <geometry>
+        <mesh
+          filename="package://rm_description/meshes/rm_eco65_arm/Link4.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="joint4"
+    type="revolute">
+    <origin
+      xyz="0.240000432549332 2.32752055130155e-07 -0.0588782368628631"
+      rpy="0 0 1.5708" />
+    <parent
+      link="Link3" />
+    <child
+      link="Link4" />
+    <axis
+      xyz="1.10196153094966e-05 7.34638322169204e-06 0.999999999912299" />
+    <limit
+      lower="-3.106686"
+      upper="3.106686"
+      effort="10"
+      velocity="3.926991" />
+  </joint>
+  <link
+    name="Link5">
+    <inertial>
+      <origin
+        xyz="-3.94947255713416e-05 0.0226471863250741 -0.00736581902916809"
+        rpy="0 0 0" />
+      <mass
+        value="0.641" />
+      <inertia
+        ixx="0.000623017187479237"
+        ixy="-5.33860589217168e-07"
+        ixz="-5.6299850834491e-07"
+        iyy="0.000393137187326446"
+        iyz="-0.000113328747330283"
+        izz="0.000557081228617404" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="-7.34638322158019e-06 3.67315113369848e-06 -1.10196557870313e-05" />
+      <geometry>
+        <mesh
+          filename="package://rm_description/meshes/rm_eco65_arm/Link5.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.29804 0.28627 0.28235 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="-7.34638322158019e-06 3.67315113369848e-06 -1.10196557870313e-05" />
+      <geometry>
+        <mesh
+          filename="package://rm_description/meshes/rm_eco65_arm/Link5.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="joint5"
+    type="revolute">
+    <origin
+      xyz="4.04059982175579e-07 -0.10999999999629 8.08097701837738e-07"
+      rpy="1.5708 0 0" />
+    <parent
+      link="Link4" />
+    <child
+      link="Link5" />
+    <axis
+      xyz="3.67323208790056e-06 7.34634274417768e-06 0.999999999966269" />
+    <limit
+      lower="-3.106686"
+      upper="3.106686"
+      effort="10"
+      velocity="3.926991" />
+  </joint>
+  <link
+    name="Link6">
+    <inertial>
+      <origin
+        xyz="0.000447725707649944 -0.000213552855705973 -0.0103357983658304"
+        rpy="0 0 0" />
+      <mass
+        value="0.107" />
+      <inertia
+        ixx="4.12331861543879e-05"
+        ixy="-3.17378344140376e-06"
+        ixz="1.28142421316111e-07"
+        iyy="3.77119679455392e-05"
+        iyz="-1.0479878607261e-07"
+        izz="6.42456296364498e-05" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="-7.3463427445208e-06 1.10196422946629e-05 3.67319161125999e-06" />
+      <geometry>
+        <mesh
+          filename="package://rm_description/meshes/rm_eco65_arm/Link6.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 0.9451 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="-7.3463427445208e-06 1.10196422946629e-05 3.67319161125999e-06" />
+      <geometry>
+        <mesh
+          filename="package://rm_description/meshes/rm_eco65_arm/Link6.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="joint6"
+    type="revolute">
+    <origin
+      xyz="8.76060489767413e-07 0.0794999999930277 -5.84037466108757e-07"
+      rpy="-1.5708 0 0" />
+    <parent
+      link="Link5" />
+    <child
+      link="Link6" />
+    <axis
+      xyz="1.10196153094966e-05 7.34638322169204e-06 0.999999999912299" />
+    <limit
+      lower="-6.283185"
+      upper="6.283185"
+      effort="10"
+      velocity="3.926991" />
+  </joint>
+</robot>

@@ -20,7 +20,7 @@ from isaaclab.utils import configclass, replace
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 from isaaclab.sensors import ContactSensorCfg, FrameTransformerCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
-from realman_arm_control.assets import RM65_PANDA_HAND_CFG
+from realman_arm_control.assets import ECO65_PANDA_HAND_CFG
 from isaaclab_tasks.core.lift import mdp as lift_mdp
 from isaaclab_newton.physics import (
     NewtonCfg,
@@ -53,7 +53,7 @@ class CommandsCfg:
         asset_name="robot",
         object_name="object",
         # Auto-reset ticks the command timer once before the next policy step.
-        resampling_time_range=(13.0,13.0),
+        resampling_time_range=(14.0,14.0),
         debug_vis=False,
         ranges=lift_mdp.ObjectUniformPoseCommandCfg.Ranges(
             # The robot is mounted on the right side of the table and faces
@@ -108,7 +108,7 @@ class ReachSceneCfg(InteractiveSceneCfg):
 
     # 机械臂
     robot: ArticulationCfg = replace(
-        RM65_PANDA_HAND_CFG,
+        ECO65_PANDA_HAND_CFG,
         prim_path="{ENV_REGEX_NS}/Robot",
         actuators={
             name: replace(
@@ -118,20 +118,19 @@ class ReachSceneCfg(InteractiveSceneCfg):
             )
             if name in ("shoulder", "elbow", "wrist")
             else actuator
-            for name, actuator in RM65_PANDA_HAND_CFG.actuators.items()
+            for name, actuator in ECO65_PANDA_HAND_CFG.actuators.items()
         },
         init_state=replace(
-            RM65_PANDA_HAND_CFG.init_state,
+            ECO65_PANDA_HAND_CFG.init_state,
             pos=(0.80, 0.0, 0.20),
-            # IK-checked ready pose: grasp center (0.60, 0.0, 0.55) m in
-            # environment coordinates; hand approaches forward/down at ~45.6 deg.
+            # ECO65 FK: grasp center at (0.50, 0, 0.48) m, hand +Z down.
             joint_pos={
-                "joint1": 0.0,
-                "joint2": -0.71142,
-                "joint3": 1.84630,
-                "joint4": 0.0,
-                "joint5": 1.21071,
-                "joint6": -0.04442,
+                "joint1": -0.19754409,
+                "joint2": 0.52261836,
+                "joint3": -1.77512259,
+                "joint4": -0.31830435,
+                "joint5": 1.57079769,
+                "joint6": 1.37325591,
                 "finger_joint1": 0.04,
                 "finger_joint2": 0.04,
             },
@@ -140,10 +139,10 @@ class ReachSceneCfg(InteractiveSceneCfg):
 
 
     grasp_frame=FrameTransformerCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/Geometry/base_link/Link1/Link2/Link3/Link4/Link5/Link6",# 指定源坐标系
+        prim_path="{ENV_REGEX_NS}/Robot/Geometry/baselink/Link1/Link2/Link3/Link4/Link5/Link6",# 指定源坐标系
         target_frames=[
             FrameTransformerCfg.FrameCfg(
-                prim_path="{ENV_REGEX_NS}/Robot/Geometry/base_link/Link1/Link2/Link3/Link4/Link5/Link6/PandaHand/Geometry/hand",
+                prim_path="{ENV_REGEX_NS}/Robot/Geometry/baselink/Link1/Link2/Link3/Link4/Link5/Link6/PandaHand/Geometry/hand",
                 name="grasp_center",
                 offset=OffsetCfg(pos=(0.0,0.0,0.1034))
             ),
@@ -153,7 +152,7 @@ class ReachSceneCfg(InteractiveSceneCfg):
 
     left_finger_object_contact = ContactSensorCfg(
         prim_path=(
-            "{ENV_REGEX_NS}/Robot/Geometry/base_link/Link1/Link2/Link3/Link4/"
+            "{ENV_REGEX_NS}/Robot/Geometry/baselink/Link1/Link2/Link3/Link4/"
             "Link5/Link6/PandaHand/Geometry/hand/left_finger"
         ),
         filter_prim_paths_expr=["{ENV_REGEX_NS}/Object"],
@@ -161,7 +160,7 @@ class ReachSceneCfg(InteractiveSceneCfg):
 
     right_finger_object_contact = ContactSensorCfg(
         prim_path=(
-            "{ENV_REGEX_NS}/Robot/Geometry/base_link/Link1/Link2/Link3/Link4/"
+            "{ENV_REGEX_NS}/Robot/Geometry/baselink/Link1/Link2/Link3/Link4/"
             "Link5/Link6/PandaHand/Geometry/hand/right_finger"
         ),
         filter_prim_paths_expr=["{ENV_REGEX_NS}/Object"],
@@ -400,10 +399,12 @@ class EventCfg:
                     params={
                         "pose_range":{
                             # Relative to the object's default position
-                            # (0.32, 0.0, 0.225): IK-checked world x=0.42--0.50 m,
-                            # y=-0.10--0.10 m, z=0.225--0.325 m.
-                            "x":(0.10,0.18),
-                            "y":(-0.10,0.10),
+                            # (0.32, 0.0, 0.225): world x=0.40--0.48 m,
+                            # y=-0.18--0.18 m, z=0.225--0.325 m.
+                            # Keep the object at least 0.32 m horizontally from the base
+                            # to avoid the Joint3 soft limit during top-down grasping.
+                            "x":(0.08,0.16),
+                            "y":(-0.18,0.18),
                             "z":(0.0,0.10),
                             "roll":(0.0,0.0),
                             "pitch":(0.0,0.0),
@@ -467,13 +468,9 @@ class EventCfg:
                     min_clearance=0.002,
                 ),
             },
-            "buffer_size_per_group":1024,
-            # Allow enough reset rolls even for single-environment playback.
+            "buffer_size_per_group":8192,
             "max_prefill_iters":20_000,
             "diversity_feature":None,
-            "success_monitor":lift_mdp.SuccessMonitorCfg(
-                target_success_rate=0.5,
-            ),
         }
     )
 
@@ -598,7 +595,7 @@ class CurriculumCfg:
 
 @configclass
 class ReachEnvCfg(ManagerBasedRLEnvCfg):
-    """RM65 manager-based position-reaching environment."""
+    """ECO65 manager-based position-reaching environment."""
 
     sim: SimulationCfg=SimulationCfg(
         device="cpu",
@@ -638,7 +635,7 @@ class ReachEnvCfg(ManagerBasedRLEnvCfg):
     def __post_init__(self)->None:
         """Set simulation timing and episode parameters."""
         self.decimation=4
-        self.episode_length_s=12.0
+        self.episode_length_s=13.0
         self.sim.render_interval=self.decimation
         self.commands.object_pose.position_only=True
 

@@ -1,4 +1,4 @@
-"""Offline behavior cloning using the RM65 PPO actor and expert demonstrations."""
+"""Offline behavior cloning using the ECO65 PPO actor and expert demonstrations."""
 
 import argparse
 import json
@@ -17,7 +17,7 @@ from rsl_rl.utils import resolve_class
 
 from realman_arm_control.tasks.reach.config.rm65.agents.rsl_rl_ppo_cfg import PPORunnerCfg
 
-TASK = "RealmanArmControl-Reach-RM65"
+TASK = "RealmanArmControl-Reach-ECO65"
 
 
 class ExpertDataset:
@@ -28,7 +28,7 @@ class ExpertDataset:
         self.manifest = json.loads((self.path / "manifest.json").read_text())
         m = self.manifest
         if m["task"] != TASK or not m["complete"] or m["action_dim"] != 7:
-            raise ValueError("Expected a complete RM65 expert dataset with seven actions.")
+            raise ValueError("Expected a complete ECO65 expert dataset with seven actions.")
         groups = PPORunnerCfg().obs_groups["actor"]
         if m["obs_groups"] != groups or sum(m["obs_group_dims"][g] for g in groups) != m["obs_dim"]:
             raise ValueError("Dataset observation layout does not match the PPO actor.")
@@ -314,9 +314,13 @@ def train(args, checkpoint=None):
 
 
 def latest_dataset():
-    candidates = [p.parent for p in Path("logs/bc_demos").glob("*/manifest.json") if json.loads(p.read_text()).get("complete")]
+    candidates = []
+    for p in Path("logs/bc_demos").glob("*/manifest.json"):
+        manifest = json.loads(p.read_text())
+        if manifest.get("complete") and manifest.get("task") == TASK:
+            candidates.append(p.parent)
     if not candidates:
-        raise FileNotFoundError("No complete demonstration dataset found under logs/bc_demos.")
+        raise FileNotFoundError(f"No complete {TASK} demonstration dataset found under logs/bc_demos.")
     return max(candidates, key=lambda p: (p / "manifest.json").stat().st_mtime)
 
 

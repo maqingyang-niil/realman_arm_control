@@ -12,13 +12,14 @@ from . import agents
 ##
 
 
-gym.register(
-    id="RealmanArmControl-Reach-RM65",
-    entry_point="isaaclab.envs:ManagerBasedRLEnv",
-    disable_env_checker=True,
-    kwargs={
-        "env_cfg_entry_point": f"{__name__}.env_cfg:ReachEnvCfg",
-        "default_agent": "rsl_rl",
-        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:PPORunnerCfg",
-    },
-)
+for task_id in ("RealmanArmControl-Reach-ECO65", "RealmanArmControl-Reach-RM65"):
+    gym.register(
+        id=task_id,
+        entry_point="isaaclab.envs:ManagerBasedRLEnv",
+        disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": f"{__name__}.env_cfg:ReachEnvCfg",
+            "default_agent": "rsl_rl",
+            "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:PPORunnerCfg",
+        },
+    )
