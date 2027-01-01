@@ -511,7 +511,7 @@ class RewardsCfg:
         func=object_target_hold,
         weight=1.0,
         params={
-            "std": 0.05,
+            "std": 0.025,
             "contact_threshold": 0.1,
             "velocity_std": 0.03,
             "velocity_weight": 0.2,

@@ -16,7 +16,7 @@ from rsl_rl.utils import resolve_class
 from collect_demos import DemoWriter, TASK, actor_observation, configure_env
 from expert_grasp import GraspStage
 from reactive_expert import ReactiveExpertController
-from realman_arm_control.tasks.reach.config.rm65.agents.finetune_ppo import ARM_ACTION_LIMITS, process_policy_actions
+from realman_arm_control.tasks.reach.config.rm65.action_utils import ARM_ACTION_LIMITS, process_policy_actions
 from realman_arm_control.tasks.reach.config.rm65.agents.rsl_rl_ppo_cfg import PPORunnerCfg
 
 
@@ -65,7 +65,7 @@ def collect(env, checkpoint, args):
         "expert_type": "reactive", "expert_max_retries": args.expert_max_retries,
         "seed": args.seed, "mixing_seed": args.seed + 100_000, "beta": args.beta, "mixing_mode": "per_env_per_step",
         "num_envs": n, "requested_demos": args.num_episodes, "gravity": args.gravity,
-        "gravity_compensation": expert.control.gravity_compensation, "episode_length_s": args.episode_length_s,
+        "gravity_compensation": expert.gravity_compensation, "episode_length_s": args.episode_length_s,
         "step_dt": base.step_dt, "obs_groups": groups, "obs_group_dims": dims, "obs_dim": obs_dim, "action_dim": action_dim,
         "stage_names": {int(stage): stage.name for stage in GraspStage}, "success_stage_label": "HOLD",
         "warmup_steps": 1, "warmup_mode": "zero", "trajectory_end": "episode_end",

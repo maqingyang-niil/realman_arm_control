@@ -1,30 +1,28 @@
 """PPO fine-tuning initialized from a behavior cloning or DAgger actor."""
 
+import math
+
 import torch
 from rsl_rl.algorithms import PPO
 from rsl_rl.env import VecEnv
 from tensordict import TensorDict
 
-
-# Normalized relative-position commands from the validated DAgger policy.
-ARM_ACTION_LIMITS = (0.45, 1.25, 1.20, 0.85, 1.30, 0.45)
-
-
-def process_policy_actions(actions: torch.Tensor, limits: torch.Tensor | None, binarize_gripper: bool = True) -> torch.Tensor:
-    """Transform execution commands without modifying the original policy output."""
-    actions = actions.clone()
-    if limits is not None:
-        actions[:, :6] = actions[:, :6].clamp(-limits, limits)
-    if binarize_gripper:
-        actions[:, 6] = torch.where(actions[:, 6] > 0.0, 1.0, -1.0)
-    return actions
+from ..action_utils import ARM_ACTION_LIMITS, process_policy_actions
 
 
 class FineTunePPO(PPO):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        self.actor_lr = self.learning_rate
+        # RSL-RL's adaptive schedule would overwrite both optimizer groups.
+        if self.schedule != "fixed":
+            raise ValueError("FineTunePPO requires schedule='fixed' for independent Actor/Critic learning rates.")
+        if self.desired_kl is not None and not 0 < self.desired_kl < math.inf:
+            raise ValueError("desired_kl must be positive and finite, or None to disable adaptation.")
+        self.actor_lr_max = self.learning_rate
+        self.actor_lr_min = min(5e-7, self.actor_lr_max)
+        self.kl_lr_factor = 1.5
+        self.actor_lr = self.actor_lr_max
         self.learning_rate = 0.0
         self.optimizer = torch.optim.Adam([
             {"params": self.actor.parameters(), "lr": self.learning_rate},
@@ -74,18 +72,63 @@ class FineTunePPO(PPO):
         if advantages.numel() > 1:
             self.storage.advantages[valid] = (advantages - advantages.mean()) / (advantages.std() + 1.0e-8)
 
+    @torch.no_grad()
+    def _rollout_kl(self) -> dict[str, float]:
+        """Measure KL(old || updated) on rollout states, excluding forced reset actions."""
+        # PPO.update() only resets the storage cursor; the rollout data remain available.
+        obs = self.storage.observations.flatten(0, 1)
+        old_params = tuple(p.flatten(0, 1) for p in self.storage.distribution_params)
+        valid_ids = (~self._warmup_masks.reshape(-1)).nonzero(as_tuple=True)[0]
+        actor = self._raw_actor
+        kl_sum = torch.zeros((), device=self.device)
+        kl_max = torch.zeros_like(kl_sum)
+
+        for ids in valid_ids.split(4096):
+            if not ids.numel():
+                continue
+            # For our Gaussian MLP, deterministic output is the mean. No RNG is consumed.
+            actor.distribution.update(actor(obs[ids], stochastic_output=False))
+            kl = actor.get_kl_divergence(tuple(p[ids] for p in old_params), actor.output_distribution_params).clamp_min(0.0)
+            kl_sum += kl.sum()
+            kl_max = torch.maximum(kl_max, kl.max())
+
+        count = torch.tensor(valid_ids.numel(), device=self.device)
+        if self.is_multi_gpu:
+            torch.distributed.all_reduce(kl_sum)
+            torch.distributed.all_reduce(count)
+            torch.distributed.all_reduce(kl_max, op=torch.distributed.ReduceOp.MAX)
+        return {"kl": (kl_sum / count.clamp_min(1)).item(), "kl_max": kl_max.item()}
+
+    def _next_actor_lr(self) -> float:
+        step = self.completed_updates + 1 - self.critic_warmup_iterations
+        if step <= 0:
+            return 0.0
+        if step <= self.actor_lr_warmup_iterations:
+            return self.actor_lr_max * (step / self.actor_lr_warmup_iterations)
+        return self.actor_lr
+
+    def _adjust_actor_lr(self, kl: float) -> None:
+        """Adjust the next update only, after both warmup phases."""
+        if self.desired_kl is None or self.completed_updates <= self.critic_warmup_iterations + self.actor_lr_warmup_iterations:
+            return
+        if not math.isfinite(kl):
+            raise FloatingPointError(f"Non-finite rollout KL: {kl}")
+        if kl > 2.0 * self.desired_kl:
+            self.actor_lr = max(self.actor_lr_min, self.actor_lr / self.kl_lr_factor)
+        elif 0.0 < kl < 0.5 * self.desired_kl:
+            self.actor_lr = min(self.actor_lr_max, self.actor_lr * self.kl_lr_factor)
+
     def update(self) -> dict[str, float]:
-        # Freeze all actor parameters, including the exploration standard deviation.
         warmup = self.completed_updates < self.critic_warmup_iterations
         self._raw_actor.requires_grad_(not warmup)
-
-        # Ramp up only the actor learning rate after critic-only warmup.
-        lr_progress = min(1.0, max(0.0, (self.completed_updates + 1 - self.critic_warmup_iterations) / self.actor_lr_warmup_iterations))
-        self.learning_rate = self.actor_lr * lr_progress
+        self.learning_rate = self._next_actor_lr()
         self.optimizer.param_groups[0]["lr"] = self.learning_rate
 
         losses = super().update()
+        losses.update(self._rollout_kl())
         self.completed_updates += 1
+        self._adjust_actor_lr(losses["kl"])
+        losses["next_actor_lr"] = self._next_actor_lr()
 
         if warmup and self.completed_updates == self.critic_warmup_iterations:
             self._raw_actor.requires_grad_(True)
@@ -96,6 +139,7 @@ class FineTunePPO(PPO):
     def save(self) -> dict:
         saved_dict = super().save()
         saved_dict["finetune_updates"] = self.completed_updates
+        saved_dict["finetune_actor_lr"] = self.actor_lr
         groups = self._raw_actor.obs_groups
         saved_dict["finetune_metadata"] = {
             "obs_groups": list(groups),
@@ -119,6 +163,9 @@ class FineTunePPO(PPO):
             load_iteration = super().load(loaded_dict, load_cfg, strict)
 
         self.completed_updates = int(loaded_dict["finetune_updates"]) if load_iteration else 0
+        # Older checkpoints only stored the optimizer LR, which may still be ramping.
+        target_lr = loaded_dict.get("finetune_actor_lr", self.actor_lr_max) if load_iteration else self.actor_lr_max
+        self.actor_lr = min(self.actor_lr_max, max(self.actor_lr_min, float(target_lr)))
         self._raw_actor.requires_grad_(self.completed_updates >= self.critic_warmup_iterations)
 
         # Keep the pretrained actor's observation statistics fixed during PPO.

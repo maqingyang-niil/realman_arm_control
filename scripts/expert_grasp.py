@@ -89,7 +89,7 @@ class ExpertGraspController:
         # Indexed by GraspStage. Zero speed means a fixed pose command.
         self.stage_speeds=self.target_pos.new_tensor([0.0,0.05,0.0,0.10,0.0,0.0,0.0])
         self.stage_limits=self.stage.new_tensor([240,240,90,180,120,0,0])
-        self.required_steps=self.stage.new_tensor([1,1,math.ceil(0.3/self.env.step_dt),1,math.ceil(0.5/self.env.step_dt),0,0])
+        self.required_steps=self.stage.new_tensor([math.ceil(0.1/self.env.step_dt),1,math.ceil(0.3/self.env.step_dt),1,math.ceil(0.5/self.env.step_dt),0,0])
         self.stage_joint_delta_limits = self.target_pos.new_tensor([0.04, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03])
 
 
@@ -140,7 +140,11 @@ class ExpertGraspController:
         target_joint_pos = target_joint_pos.clamp(joint_limits[..., 0], joint_limits[..., 1])
         limit=torch.as_tensor(max_delta,device=joint_pos.device,dtype=joint_pos.dtype).expand(self.env.num_envs).unsqueeze(-1)
         # Limit only the motion contribution. The static gravity offset is additional.
-        delta_joint_pos = (target_joint_pos - joint_pos).clamp(-limit,limit)
+        delta = target_joint_pos - joint_pos
+        # Preserve the IK direction during descent without slowing transport.
+        scale = (limit / delta.abs().amax(dim=-1, keepdim=True).clamp_min(1e-8)).clamp_max(1.0)
+        descending = (self.stage == GraspStage.APPROACH).unsqueeze(-1)
+        delta_joint_pos = torch.where(descending, delta * scale, delta.clamp(-limit, limit))
         if self.gravity_compensation:
             delta_joint_pos = self.limit_total_joint_delta(delta_joint_pos + self.compute_gravity_offset())
         arm_action = delta_joint_pos / self.arm_action_scale
@@ -192,9 +196,13 @@ class ExpertGraspController:
     def _reference_path(self, steps):
         speed = self.stage_speeds[self.stage]
         travel = speed * steps * self.env.step_dt
-        distance = torch.linalg.norm(self.target_pos - self.stage_start_pos, dim=-1)
+        # Keep the descent reference directly above the object, including after replanning.
+        start = self.stage_start_pos.clone()
+        approach = self.stage == GraspStage.APPROACH
+        start[:, :2] = torch.where(approach[:, None], self.target_pos[:, :2], start[:, :2])
+        distance = torch.linalg.norm(self.target_pos - start, dim=-1)
         fraction = torch.where(speed > 0, (travel / distance.clamp_min(1.0e-6)).clamp_max(1.0), 1.0)
-        reference_pos = torch.lerp(self.stage_start_pos, self.target_pos, fraction[:, None])
+        reference_pos = torch.lerp(start, self.target_pos, fraction[:, None])
 
         # TRANSPORT first clears the support surface, then moves directly to the goal.
         waypoint = self.stage_start_pos.clone()
@@ -252,6 +260,9 @@ class ExpertGraspController:
             self.target_pos[ids] = goal - quat_apply(self.target_quat[ids], self.grasp_relative_pos[ids])
         # GRASP and HOLD intentionally keep the preceding target pose.
 
+    def _grasp_contact(self, forces):
+        return (forces > 0.1).all(dim=-1)
+
     @torch.inference_mode()
     def update(self, terminated, truncated):
         # Snapshot the old stages so an environment can advance at most once per physics step.
@@ -276,7 +287,7 @@ class ExpertGraspController:
         object_speed = torch.linalg.norm(self.object.data.root_lin_vel_w.torch, dim=-1)
         object_displacement = torch.linalg.norm(object_pos - self.stage_start_object_pos, dim=-1)
         target_error = torch.linalg.norm(self.object_goal - object_pos, dim=-1)
-        contact = (forces > 0.1).all(dim=-1)
+        contact = self._grasp_contact(forces)
         relative_pos = quat_apply_inverse(grasp_quat, object_pos - grasp_pos)
         slip = torch.linalg.norm(relative_pos - self.grasp_relative_pos, dim=-1)
         carrying = running & (stage >= GraspStage.TRANSPORT)
@@ -303,7 +314,13 @@ class ExpertGraspController:
         settled = contact & pose_ok & (object_speed < 0.03)
         # Contact with a supported object may displace the grasp frame from its approach target.
         grasp_settled = contact & (position_error < 0.012) & (orientation_error < 0.05) & (object_speed < 0.03)
-        conditions = ((position_error < 0.01) & (orientation_error < 0.1) & (object_speed < 0.03), path_done & pose_ok, grasp_settled, path_done & settled & (target_error < 0.01), settled & (target_error < 0.01))
+        hand = self.robot.data
+        omega = hand.body_link_ang_vel_w.torch[:, self.hand_id]
+        offset = grasp_pos - hand.body_link_pos_w.torch[:, self.hand_id]
+        grasp_vel = hand.body_link_lin_vel_w.torch[:, self.hand_id] + torch.cross(omega, offset, dim=-1)
+        aligned = (position_error < 0.003) & (orientation_error < 0.03) & (object_speed < 0.03)
+        pregrasp_ready = aligned & (grasp_vel.norm(dim=-1) < 0.02) & (omega.norm(dim=-1) < 0.1)
+        conditions = (pregrasp_ready, path_done & pose_ok, grasp_settled, path_done & settled & (target_error < 0.01), settled & (target_error < 0.01))
         stable = torch.zeros_like(active)
         for i, condition in enumerate(conditions):
             stable |= (stage == i) & condition
@@ -567,6 +584,8 @@ def transport_and_hold(env, expert, target_quat, real_time, transport_speed=0.10
 def run_state_machine(env, expert, real_time):
     max_steps = math.ceil(expert.env.cfg.episode_length_s / expert.env.step_dt)
     for step in range(max_steps):
+        if expert.env.sim.has_active_visualizers() and not expert.env.sim.is_running():
+            break
         start_time = time.perf_counter()
         previous_stage = expert.stage.clone()
         action = expert.act()
@@ -602,6 +621,33 @@ def run_state_machine(env, expert, real_time):
     return bool(succeeded.all().item())
 
 
+def initialize_expert_episode(env, expert):
+    # The Newton frame sensor may still contain zeros immediately after reset.
+    hold_action = torch.zeros((expert.env.num_envs, 7), device=expert.env.device)
+    hold_action[:, 6] = 1.0
+    if expert.gravity_compensation:
+        gravity_offset = expert.compute_gravity_offset()
+        hold_action[:, :6] = expert.limit_total_joint_delta(gravity_offset) / expert.arm_action_scale
+        print("Initial max gravity offsets [rad]:", gravity_offset.abs().amax(dim=0).tolist())
+    _, _, terminated, truncated, _ = env.step(hold_action)
+    if (terminated | truncated).any():# pyright:ignore
+        raise RuntimeError("Episode terminated while initializing the grasp frame.")
+
+    # Validate the initial grasp frame before commanding the pre-grasp pose.
+    initial_pos = expert.grasp_frame.data.target_pos_w.torch[:, 0, :].clone()
+    initial_quat = expert.grasp_frame.data.target_quat_w.torch[:, 0, :].clone()
+    if not torch.isfinite(initial_pos).all() or not torch.isfinite(initial_quat).all() or (initial_quat.norm(dim=-1) < 0.5).any():
+        raise RuntimeError("The grasp frame is not initialized.")
+    expert.reset()
+    target_pos, target_quat = expert.target_pos.clone(), expert.target_quat.clone()
+    print("Initial grasp position:", initial_pos)
+    print("Object position:", expert.object.data.root_pos_w.torch)
+    print("Pre-grasp position target:", target_pos)
+    print("Pre-grasp orientation target [xyzw]:", target_quat)
+
+    return target_pos, target_quat
+
+
 def main():
     parser = argparse.ArgumentParser(description="ECO65 Expert Grasping")
     parser.add_argument("--num_envs", type=int, default=1)
@@ -611,8 +657,11 @@ def main():
     parser.add_argument("--legacy", action="store_true", help="Run the original synchronized stage-by-stage test.")
     parser.add_argument("--real-time", action="store_true", help="Pace the tracking test at the control frequency.")
     parser.add_argument("--inspect", action="store_true", help="Keep the viewer open after tracking finishes.")
+    parser.add_argument("--loop", action="store_true", help="Repeat expert episodes in the same viewer until closed.")
     add_launcher_args(parser)
     args_cli = parser.parse_args()
+    if args_cli.loop and (args_cli.inspect or args_cli.legacy):
+        parser.error("--loop is incompatible with --inspect and --legacy.")
 
     env_cfg = parse_env_cfg(
         "RealmanArmControl-Reach-ECO65",
@@ -650,29 +699,24 @@ def main():
                         raise RuntimeError("Fixed expert gravity was not applied by the physics backend.")
                     print("Verified world gravity [m/s^2]:", actual_gravity.unique(dim=0).tolist())
 
-            # The Newton frame sensor may still contain zeros immediately after reset.
-            hold_action = torch.zeros((expert.env.num_envs, 7), device=expert.env.device)
-            hold_action[:, 6] = 1.0
-            if expert.gravity_compensation:
-                gravity_offset = expert.compute_gravity_offset()
-                hold_action[:, :6] = expert.limit_total_joint_delta(gravity_offset) / expert.arm_action_scale
-                print("Initial max gravity offsets [rad]:", gravity_offset.abs().amax(dim=0).tolist())
-            _, _, terminated, truncated, _ = env.step(hold_action)
-            if (terminated | truncated).any():# pyright:ignore
-                raise RuntimeError("Episode terminated while initializing the grasp frame.")
+            if args_cli.loop:
+                if not expert.env.sim.has_active_visualizers():
+                    raise RuntimeError("--loop requires an active viewer; use --viz newton.")
+                print("Continuous expert playback: close the viewer or press Ctrl+C to stop.")
+                episode = 0
+                try:
+                    while expert.env.sim.is_running():
+                        if episode:
+                            env.reset()
+                        print(f"\nExpert episode {episode + 1}")
+                        initialize_expert_episode(env, expert)
+                        run_state_machine(env, expert, args_cli.real_time)
+                        episode += 1
+                except KeyboardInterrupt:
+                    pass
+                return
 
-            # Validate the initial grasp frame before commanding the pre-grasp pose.
-            initial_pos = expert.grasp_frame.data.target_pos_w.torch[:, 0, :].clone()
-            initial_quat = expert.grasp_frame.data.target_quat_w.torch[:, 0, :].clone()
-            if not torch.isfinite(initial_pos).all() or not torch.isfinite(initial_quat).all() or (initial_quat.norm(dim=-1) < 0.5).any():
-                raise RuntimeError("The grasp frame is not initialized.")
-            expert.reset()
-            target_pos, target_quat = expert.target_pos.clone(), expert.target_quat.clone()
-            print("Initial grasp position:", initial_pos)
-            print("Object position:", expert.object.data.root_pos_w.torch)
-            print("Pre-grasp position target:", target_pos)
-            print("Pre-grasp orientation target [xyzw]:", target_quat)
-
+            target_pos, target_quat = initialize_expert_episode(env, expert)
             if args_cli.legacy:
                 if not track_pose(env, expert, target_pos, target_quat, "PRE_GRASP", args_cli.real_time):
                     raise RuntimeError("Pre-grasp not reached; refusing to descend.")

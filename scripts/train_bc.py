@@ -220,7 +220,7 @@ def train(args, checkpoint=None):
         actor.load_state_dict(checkpoint["actor_state_dict"], strict=True)
     # Only the deterministic action-mean network is learned in BC.
     optimizer = torch.optim.Adam(actor.mlp.parameters(), lr=args.learning_rate)
-    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="min", factor=0.5, patience=30, threshold=0.01, threshold_mode="rel", min_lr=min(1e-6, args.learning_rate))
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="min", factor=0.5, patience=20, threshold=0.01, threshold_mode="rel", min_lr=min(1e-6, args.learning_rate))
     metadata = {
         "dataset": str(dataset.path.resolve()),
         "seed": args.seed,

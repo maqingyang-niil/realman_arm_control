@@ -21,7 +21,7 @@ from isaaclab_rl.rsl_rl.utils import handle_deprecated_rsl_rl_cfg
 from rsl_rl.utils import resolve_class
 
 from collect_demos import configure_env, TASK
-from realman_arm_control.tasks.reach.config.rm65.agents.finetune_ppo import ARM_ACTION_LIMITS, process_policy_actions
+from realman_arm_control.tasks.reach.config.rm65.action_utils import ARM_ACTION_LIMITS, process_policy_actions
 from realman_arm_control.tasks.reach.config.rm65.agents.rsl_rl_ppo_cfg import PPORunnerCfg
 
 
