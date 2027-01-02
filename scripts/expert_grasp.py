@@ -89,7 +89,7 @@ class ExpertGraspController:
         # Indexed by GraspStage. Zero speed means a fixed pose command.
         self.stage_speeds=self.target_pos.new_tensor([0.0,0.05,0.0,0.10,0.0,0.0,0.0])
         self.stage_limits=self.stage.new_tensor([240,240,90,180,120,0,0])
-        self.required_steps=self.stage.new_tensor([math.ceil(0.1/self.env.step_dt),1,math.ceil(0.3/self.env.step_dt),1,math.ceil(0.5/self.env.step_dt),0,0])
+        self.required_steps=self.stage.new_tensor([math.ceil(0.1/self.env.step_dt),1,math.ceil(0.3/self.env.step_dt),1,math.ceil(1.0/self.env.step_dt),0,0])
         self.stage_joint_delta_limits = self.target_pos.new_tensor([0.04, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03])
 
 
@@ -162,7 +162,7 @@ class ExpertGraspController:
     def compute_approach_pose(self):
         # Lower the grasp center 1 cm below the top face of the 4 cm tall block.
         target_pos, target_quat = self.compute_pregrasp_pose()
-        target_pos[:, 2] = self.object.data.root_pos_w.torch[:, 2] + 0.004
+        target_pos[:, 2] = self.object.data.root_pos_w.torch[:, 2] + 0.000
         return target_pos, target_quat
 
     def finger_contact_forces(self):

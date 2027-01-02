@@ -41,7 +41,6 @@ class BCEvaluationMetrics(RecorderTerm):
         self.policy_steps = torch.zeros(n, dtype=torch.long, device=device)
         self.clipped_steps = torch.zeros_like(self.policy_steps)
         self.stage = torch.zeros(n, dtype=torch.long, device=device)
-        self.hold_5cm_ever = torch.zeros_like(self.finished)
         self.hold_5cm_end = torch.zeros_like(self.finished)
         self.hold_1cm_ever = torch.zeros_like(self.finished)
         self.hold_1cm_end = torch.zeros_like(self.finished)
@@ -85,7 +84,6 @@ class BCEvaluationMetrics(RecorderTerm):
         self.max_arm_action[active] = torch.maximum(self.max_arm_action[active], arm_action[active])
         self.stage[active] = reward.stage[active]
         self.hold_5cm_end[active] = reward.stable_holding[active]
-        self.hold_5cm_ever |= active & reward.stable_holding
         self.hold_1cm_end[active] = hold_1cm[active]
         first_success = active & hold_1cm & (~self.hold_1cm_ever)
         self.success_step[first_success] = env.episode_length_buf[first_success].long()
@@ -115,9 +113,7 @@ class BCEvaluationMetrics(RecorderTerm):
             "reach_rate": self.stage >= 1,
             "touch_rate": self.stage >= 2,
             "grasp_rate": self.stage >= 3,
-            "stable_hold_5cm_ever_rate": self.hold_5cm_ever,
             "stable_hold_5cm_at_end_rate": self.hold_5cm_end,
-            "stable_hold_1cm_ever_rate": self.hold_1cm_ever,
             "stable_hold_1cm_at_end_rate": self.hold_1cm_end,
             "early_termination_rate": self.terminated,
             "abnormal_robot_rate": self.abnormal_robot,
@@ -305,7 +301,7 @@ def play(env, checkpoint, args, method, info):
             takeover_expert.update(terminated, truncated)
         if (step + 1) % 60 == 0 or metrics.finished.all():
             # Count successful first episodes, including ones still running.
-            print(f"Step {step + 1:03d} | Grasp {int((metrics.stage >= 3).sum())}/{base.num_envs} | Hold 1cm {int(metrics.hold_1cm_ever.sum())}/{base.num_envs} | Finished {int(metrics.finished.sum())}/{base.num_envs}")
+            print(f"Step {step + 1:03d} | Grasp {int((metrics.stage >= 3).sum())}/{base.num_envs} | Hold 1cm {int(metrics.hold_1cm_end.sum())}/{base.num_envs} | Finished {int(metrics.finished.sum())}/{base.num_envs}")
         if args.real_time:
             time.sleep(max(0.0, base.step_dt - (time.perf_counter() - start)))
         if metrics.finished.all() or (base.sim.has_active_visualizers() and not base.sim.is_running()):
